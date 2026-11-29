@@ -7,6 +7,7 @@ if TYPE_CHECKING:
     from mathagent.core.lp_types import Problem, Solution, SolveOptions
     from mathagent.core.mip_types import MixedIntegerProblem, MixedIntegerSolution
     from mathagent.core.nonlinear_types import NonlinearProblem, NonlinearSolution
+    from mathagent.core.fit_types import CurveFitProblem, FitSolution
 
 
 @overload
@@ -25,10 +26,16 @@ def solve(
 ) -> NonlinearSolution: ...
 
 
+@overload
 def solve(
-    problem: Problem | MixedIntegerProblem | NonlinearProblem,
+    problem: CurveFitProblem, options: SolveOptions | None = None
+) -> FitSolution: ...
+
+
+def solve(
+    problem: Problem | MixedIntegerProblem | NonlinearProblem | CurveFitProblem,
     options: SolveOptions | None = None,
-) -> Solution | MixedIntegerSolution | NonlinearSolution:
+) -> Solution | MixedIntegerSolution | NonlinearSolution | FitSolution:
     from mathagent.core.mip_types import MixedIntegerProblem
 
     if isinstance(problem, MixedIntegerProblem):
@@ -41,6 +48,12 @@ def solve(
         from .nonlinear import solve_nonlinear
 
         return solve_nonlinear(problem, options)
+    from mathagent.core.fit_types import CurveFitProblem
+
+    if isinstance(problem, CurveFitProblem):
+        from .curve_fit import solve_fit
+
+        return solve_fit(problem, options)
     from .lp_backend import solve_lp
 
     return solve_lp(problem, options)
