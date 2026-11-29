@@ -14,6 +14,9 @@ def test_smoke_runs_native_and_both_lp_layouts(capsys):
         "scipy_native",
         "dense_lp",
         "sparse_lp",
+        "mixed_integer",
+        "nonlinear",
+        "curve_fit",
     ]
     assert all(row["passed"] and row["seconds"] >= 0.0 for row in report["checks"])
 

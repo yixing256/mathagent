@@ -89,6 +89,57 @@ def run_numeric_smoke() -> NumericSmokeReport:
             if result.metrics.raw_message:
                 detail += f" ({result.metrics.raw_message})"
             checks.append(SmokeCheck(stage, passed, detail, perf_counter() - start))
+        stage = "mixed_integer"
+        start = perf_counter()
+        from mathagent.core.mip_types import MixedIntegerProblem
+
+        integer = solve(
+            MixedIntegerProblem(
+                Problem(
+                    (Variable("x"),), [1], [[2]], (Constraint("cap", "<="),), [3], "max"
+                ),
+                ("x",),
+            )
+        )
+        checks.append(
+            SmokeCheck(
+                stage,
+                integer.objective == 1 and integer.solve_status == "optimal",
+                str(integer.objective),
+                perf_counter() - start,
+            )
+        )
+
+        stage = "nonlinear"
+        start = perf_counter()
+        from mathagent.core.nonlinear_types import NonlinearProblem
+
+        local = solve(NonlinearProblem((Variable("x"),), [0], "(x-2)**2"))
+        checks.append(
+            SmokeCheck(
+                stage,
+                local.solve_status == "local_converged"
+                and isclose(local.values["x"], 2.0, abs_tol=1e-6),
+                str(local.objective),
+                perf_counter() - start,
+            )
+        )
+
+        stage = "curve_fit"
+        start = perf_counter()
+        from mathagent.core.fit_types import CurveFitProblem
+
+        fit = solve(CurveFitProblem([0, 1, 2, 3], [1, 3, 5, 7]))
+        checks.append(
+            SmokeCheck(
+                stage,
+                fit.solve_status == "fitted"
+                and isclose(fit.parameters["c1"], 2.0, abs_tol=1e-8)
+                and fit.dof == 2,
+                str(fit.parameters),
+                perf_counter() - start,
+            )
+        )
     except Exception as exc:
         # A frozen release must report missing DLLs/imports through the same interface.
         checks.append(
