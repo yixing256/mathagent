@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, overload
 if TYPE_CHECKING:
     from mathagent.core.lp_types import Problem, Solution, SolveOptions
     from mathagent.core.mip_types import MixedIntegerProblem, MixedIntegerSolution
+    from mathagent.core.nonlinear_types import NonlinearProblem, NonlinearSolution
 
 
 @overload
@@ -18,15 +19,28 @@ def solve(
 ) -> MixedIntegerSolution: ...
 
 
+@overload
 def solve(
-    problem: Problem | MixedIntegerProblem, options: SolveOptions | None = None
-) -> Solution | MixedIntegerSolution:
+    problem: NonlinearProblem, options: SolveOptions | None = None
+) -> NonlinearSolution: ...
+
+
+def solve(
+    problem: Problem | MixedIntegerProblem | NonlinearProblem,
+    options: SolveOptions | None = None,
+) -> Solution | MixedIntegerSolution | NonlinearSolution:
     from mathagent.core.mip_types import MixedIntegerProblem
 
     if isinstance(problem, MixedIntegerProblem):
         from .mip import solve_mip
 
         return solve_mip(problem, options)
+    from mathagent.core.nonlinear_types import NonlinearProblem
+
+    if isinstance(problem, NonlinearProblem):
+        from .nonlinear import solve_nonlinear
+
+        return solve_nonlinear(problem, options)
     from .lp_backend import solve_lp
 
     return solve_lp(problem, options)
