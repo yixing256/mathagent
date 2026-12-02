@@ -91,7 +91,8 @@ class ReferenceWindow(QMainWindow):
     def _build_settings(self) -> QGroupBox:
         box = QGroupBox("设置（保存后写进系统凭据管理器）")
         form = QFormLayout(box)
-        self.url = QLineEdit(os.environ.get(ENV_URL, "https://api.deepseek.com"))
+        self.url = QLineEdit(os.environ.get(ENV_URL, ""))
+        self.url.setPlaceholderText("https://…（只写到这里，后面不要带路径）")
         self.model = QLineEdit(os.environ.get(ENV_MODEL, "deepseek-flash"))
         self.key = QLineEdit()
         self.key.setEchoMode(QLineEdit.EchoMode.Password)
@@ -170,7 +171,15 @@ class ReferenceWindow(QMainWindow):
 
     def _refresh_state(self) -> None:
         state, message = self._service().settings_state()
-        self.state.setText(f"[{state}] {message}")
+        hint = ""
+        if state == "ready":
+            saved = (self._store.get(PROFILE) or "").strip()
+            if saved:
+                # 只回显末尾四位，完整密钥不进界面（角色包 §4）
+                hint = f"（已保存，结尾 {saved[-4:]}）"
+            elif self._env().get(ENV_KEY):
+                hint = "（来自环境变量）"
+        self.state.setText(f"[{state}] {message}{hint}")
 
     def start_explain(self) -> None:
         if self._worker is not None and self._worker.isRunning():

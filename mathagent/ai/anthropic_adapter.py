@@ -55,7 +55,8 @@ def build_payload(
     extra: Mapping[str, object] | None = None,
 ) -> dict[str, Any]:
     caps = profile.capabilities
-    max_tokens = request.max_tokens or int(profile.defaults.get("max_tokens", 600))
+    # Anthropic 必填 max_tokens；默认值只从档案里取，不在这里写死数字。
+    max_tokens = request.max_tokens or int(profile.defaults["max_tokens"])
     payload: dict[str, Any] = {
         "model": request.model or profile.default_model,
         "max_tokens": max_tokens,

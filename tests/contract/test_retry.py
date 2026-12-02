@@ -110,10 +110,25 @@ def test_stream_headers_are_never_logged_in_errors():
     assert "sk-live-abcdef0123456789" not in info.value.detail
 
 
-def test_connect_timeout_is_five_seconds() -> None:
-    """写错端口时最坏 3 次 x 5s 约 15 秒；原来的 10 秒会拖到 30 秒。"""
-    assert transport.CONNECT_TIMEOUT == 5.0
-    assert transport.CONNECT_TIMEOUT <= 10.0, "00-base 的上限是 10 秒"
+def test_connect_timeout_is_ten_seconds() -> None:
+    """角色包 §5 写的是连接 10 秒，不改规则就照做。"""
+    assert transport.CONNECT_TIMEOUT == 10.0
+
+
+def test_connect_timeout_is_not_retried() -> None:
+    """端口写错就是连不上：重试只是再等一个 10 秒，直接报错更快。"""
+
+    class _Client:
+        def stream(self, *args: object, **kwargs: object) -> object:
+            request = httpx.Request("POST", "https://example.invalid/v1/chat/completions")
+            raise httpx.ConnectTimeout("timed out", request=request)
+
+    fake = Transport()
+    fake._client = _Client()  # type: ignore[assignment]
+    with pytest.raises(LLMError) as info:
+        list(fake.stream_lines("https://example.invalid/v1/chat/completions", {}, {}))
+    assert info.value.code is LLMErrorCode.NETWORK
+    assert info.value.retryable is False
 
 
 def test_dns_failure_is_not_retried() -> None:

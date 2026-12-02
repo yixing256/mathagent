@@ -105,7 +105,7 @@ def test_attachments_are_refused_when_vision_is_unknown():
     )
     with pytest.raises(UnsupportedCapability) as info:
         list(client.stream(req))
-    assert info.value.code is LLMErrorCode.UNSUPPORTED_CAPABILITY
+    assert info.value.code is LLMErrorCode.INVALID_REQUEST
 
 
 def test_stream_without_usage_still_succeeds():

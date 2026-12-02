@@ -18,7 +18,6 @@ class LLMErrorCode(str, Enum):
     PROTOCOL = "protocol"
     CANCELED = "canceled"
     UNKNOWN = "unknown"
-    UNSUPPORTED_CAPABILITY = "unsupported_capability"  # 本地扩展：能力矩阵拒绝
 
 
 _CAPABILITY_LABELS: dict[str, str] = {
@@ -62,7 +61,6 @@ _USER_MESSAGES: dict[LLMErrorCode, str] = {
     LLMErrorCode.UNKNOWN: (
         "服务端出错了，不是你的操作问题。过一会儿再试一次；反复失败就换个模型。"
     ),
-    LLMErrorCode.UNSUPPORTED_CAPABILITY: "当前模型不支持这个功能。",
 }
 
 _RETRYABLE = {LLMErrorCode.RATE_LIMIT, LLMErrorCode.NETWORK}
@@ -114,7 +112,9 @@ class UnsupportedCapability(LLMError):
                 "可以先在设置里点一次「保存密钥」试试，或者关掉这个功能。"
             )
         super().__init__(
-            LLMErrorCode.UNSUPPORTED_CAPABILITY,
+            # 能力拒绝不新增错误码：角色包 §5 的九类之外不许扩，
+            # 这里归到 invalid_request，靠这个异常类型和文案让上层区分。
+            LLMErrorCode.INVALID_REQUEST,
             detail,
             user_message=message,
         )

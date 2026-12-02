@@ -101,7 +101,7 @@ def test_key_from_store_reaches_the_ready_state(monkeypatch: pytest.MonkeyPatch)
 def test_doc_and_code_say_the_same_thing() -> None:
     """契约文档里写的文案必须与代码一致，否则 B 照着文档做会看到另一句话。"""
     doc = (Path(__file__).resolve().parents[2] / "docs" / "d-b-contract.md").read_text("utf-8")
-    assert "v1.2（2026-12-02 冻结）" in doc
+    assert "v1.3（2026-12-02 冻结）" in doc
     for code in (
         LLMErrorCode.AUTH,
         LLMErrorCode.RATE_LIMIT,

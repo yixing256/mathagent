@@ -19,7 +19,7 @@ import httpx
 from .errors import LLMError, LLMErrorCode, from_status
 from .redact import redact
 
-CONNECT_TIMEOUT = 5.0  # 上限仍是 00-base 的 10s；这里取 5s，写错地址时不用干等
+CONNECT_TIMEOUT = 10.0  # 角色包 §5 定的是 10s，不改规则就按 10s 来
 READ_TIMEOUT = 120.0
 STREAM_IDLE_TIMEOUT = 300.0
 MAX_RETRIES = 2
@@ -90,6 +90,9 @@ class Transport:
                         raise LLMError(LLMErrorCode.CANCELED, "stopped by user")
                     if line:
                         yield line
+        except httpx.ConnectTimeout as exc:
+            # 端口写错就是这种：连都连不上，再重试只是再干等一个 10 秒
+            raise LLMError(LLMErrorCode.NETWORK, f"connect timeout: {exc}", retry=False) from exc
         except httpx.TimeoutException as exc:
             raise LLMError(LLMErrorCode.NETWORK, f"stream idle timeout: {exc}") from exc
         except httpx.HTTPError as exc:

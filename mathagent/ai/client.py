@@ -5,8 +5,10 @@
 
 from __future__ import annotations
 
+import os
 import time
 from collections.abc import Callable, Iterator, Mapping
+from pathlib import Path
 from typing import Any
 
 from . import anthropic_adapter, openai_adapter
@@ -203,12 +205,43 @@ def _merge_tool_call(acc: list[dict[str, Any]], delta: Mapping[str, Any]) -> lis
     return acc
 
 
+def load_env_file(path: Path | str | None = None) -> dict[str, str]:
+    """读本机 `.env`（已 gitignore）：KEY=VALUE，# 开头是注释，值两端引号去掉。
+
+    读不到文件就当空；格式坏的行直接跳过——这是用户手写的文件，
+    不该因为多打了几个空格就整个程序起不来。
+    """
+    target = Path(path) if path is not None else Path(".env")
+    values: dict[str, str] = {}
+    try:
+        text = target.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return values
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, _, value = line.partition("=")
+        name = name.strip()
+        if not name:
+            continue
+        values[name] = value.strip().strip('"').strip("'")
+    return values
+
+
+def default_env(cwd: Path | str | None = None) -> dict[str, str]:
+    """进程环境为准，缺的字段用本机 `.env` 补（角色包 §4 的第二优先级）。"""
+    merged = dict(os.environ)
+    base = Path(cwd) if cwd is not None else Path()
+    for name, value in load_env_file(base / ".env").items():
+        merged.setdefault(name, value)
+    return merged
+
+
 def open_client(
     profile: ProviderProfile,
     env: Mapping[str, str] | None = None,
     transport: Transport | None = None,
 ) -> LLMClient:
-    """便捷构造；env 默认取进程环境。"""
-    import os
-
-    return LLMClient(profile, transport or Transport(), env if env is not None else os.environ)
+    """便捷构造；env 默认 = 进程环境 + 本机 `.env`（环境变量优先）。"""
+    return LLMClient(profile, transport or Transport(), env if env is not None else default_env())

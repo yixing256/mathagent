@@ -20,7 +20,7 @@ def test_unsupported_dimensions_are_refused(profile):
         if profile.capabilities.of(name) is Capability.UNSUPPORTED:
             with pytest.raises(LLMError) as info:
                 profile.capabilities.require(name)
-            assert info.value.code is LLMErrorCode.UNSUPPORTED_CAPABILITY
+            assert info.value.code is LLMErrorCode.INVALID_REQUEST
 
 
 def test_unknown_is_not_a_silent_yes():
@@ -32,7 +32,7 @@ def test_unknown_is_not_a_silent_yes():
     # 调用方明确要它时必须拦：unknown 等同于「没确认过」，不能当作可用来静默降级
     with pytest.raises(LLMError) as info:
         caps.require("vision")
-    assert info.value.code is LLMErrorCode.UNSUPPORTED_CAPABILITY
+    assert info.value.code is LLMErrorCode.INVALID_REQUEST
     message = getattr(info.value, "user_message", "")
     assert "还不能确认" in message
     assert "看图" in message  # 能力名用中文，B 直接显示给用户
