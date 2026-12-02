@@ -21,16 +21,47 @@ class LLMErrorCode(str, Enum):
     UNSUPPORTED_CAPABILITY = "unsupported_capability"  # 本地扩展：能力矩阵拒绝
 
 
+_CAPABILITY_LABELS: dict[str, str] = {
+    "vision": "看图",
+    "tools": "工具调用",
+    "json_mode": "JSON 输出",
+    "thinking": "思考过程",
+    "usage": "用量统计",
+    "max_tokens": "长度上限",
+    "stop": "停止词",
+    "stream": "流式输出",
+}
+
+
+def capability_label(name: str) -> str:
+    """能力名给用户看的时候说中文；没登记的原样返回，不猜。"""
+    return _CAPABILITY_LABELS.get(name, name)
+
+
 _USER_MESSAGES: dict[LLMErrorCode, str] = {
-    LLMErrorCode.AUTH: "密钥无效或已过期，请在设置中重新填写。",
-    LLMErrorCode.RATE_LIMIT: "请求太频繁，已暂停，请稍后再试。",
-    LLMErrorCode.INVALID_REQUEST: "请求参数不被该服务接受，请检查模型名称与设置。",
-    LLMErrorCode.CONTEXT_LENGTH: "内容太长，超出了该模型的上下文上限，请缩短要解释的内容。",
-    LLMErrorCode.CONTENT_FILTER: "服务拒绝了这段内容（内容过滤），请换一种说法。",
-    LLMErrorCode.NETWORK: "连不上服务，请检查网络或服务地址。",
-    LLMErrorCode.PROTOCOL: "服务返回了无法识别的内容，请确认接口类型是否选对。",
+    LLMErrorCode.AUTH: "密钥不对或已经失效。请到设置里重新填一次。",
+    LLMErrorCode.RATE_LIMIT: "服务有点忙，请求被限流了。等几秒再点一次。",
+    LLMErrorCode.INVALID_REQUEST: (
+        "这个服务不接受当前的请求，多半是模型名写错或接口类型选错。请检查设置里的「模型」和「接口类型」。"
+    ),
+    LLMErrorCode.CONTEXT_LENGTH: (
+        "要解释的内容太长，超过了模型一次能读的上限。请少选几行，或换一个上下文更大的模型。"
+    ),
+    LLMErrorCode.CONTENT_FILTER: (
+        "服务判定这段内容不适合处理（内容过滤），拒绝了。换个问法或换一个模型试试。"
+    ),
+    LLMErrorCode.NETWORK: (
+        "连不上服务。请检查网络，以及设置里的服务地址是否写对"
+        "（一般形如 https://api.xxx.com，不要带后面的路径）。"
+    ),
+    LLMErrorCode.PROTOCOL: (
+        "服务返回的内容看不懂，通常是接口类型选错了。"
+        "请确认「OpenAI 兼容」和「Anthropic 兼容」选对了没有。"
+    ),
     LLMErrorCode.CANCELED: "已取消。",
-    LLMErrorCode.UNKNOWN: "AI 服务出错，请稍后再试。",
+    LLMErrorCode.UNKNOWN: (
+        "服务端出错了，不是你的操作问题。过一会儿再试一次；反复失败就换个模型。"
+    ),
     LLMErrorCode.UNSUPPORTED_CAPABILITY: "当前模型不支持这个功能。",
 }
 
@@ -72,14 +103,15 @@ class UnsupportedCapability(LLMError):
         self.capability = capability
         self.profile_name = profile
         where = f"（{profile}）" if profile else ""
+        label = capability_label(capability)
         if known_unsupported:
             detail = f"capability {capability} unsupported{where}"
-            message = f"当前模型不支持「{capability}」，请换一个模型或关闭该功能。"
+            message = f"当前模型不支持「{label}」，请换一个模型或关掉这个功能。"
         else:
             detail = f"capability {capability} unverified{where}"
             message = (
-                f"还不能确认这个模型支持「{capability}」。"
-                "先用 tools/run_live.py 测一次，或者关掉该功能。"
+                f"还不能确认这个模型支持「{label}」。"
+                "可以先在设置里点一次「保存密钥」试试，或者关掉这个功能。"
             )
         super().__init__(
             LLMErrorCode.UNSUPPORTED_CAPABILITY,

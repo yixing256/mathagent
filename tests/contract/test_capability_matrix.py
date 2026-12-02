@@ -33,7 +33,9 @@ def test_unknown_is_not_a_silent_yes():
     with pytest.raises(LLMError) as info:
         caps.require("vision")
     assert info.value.code is LLMErrorCode.UNSUPPORTED_CAPABILITY
-    assert "测一次" in getattr(info.value, "user_message", "")
+    message = getattr(info.value, "user_message", "")
+    assert "还不能确认" in message
+    assert "看图" in message  # 能力名用中文，B 直接显示给用户
 
 
 def test_measured_dimensions_are_no_longer_unknown():

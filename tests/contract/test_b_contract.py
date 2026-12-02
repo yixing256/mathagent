@@ -55,12 +55,25 @@ def test_profile_without_stream_is_one_shot() -> None:
 @pytest.mark.parametrize(
     ("code", "expected"),
     [
-        (LLMErrorCode.AUTH, "密钥无效或已过期，请在设置中重新填写。"),
-        (LLMErrorCode.RATE_LIMIT, "请求太频繁，已暂停，请稍后再试。"),
-        (LLMErrorCode.INVALID_REQUEST, "请求参数不被该服务接受，请检查模型名称与设置。"),
-        (LLMErrorCode.CONTEXT_LENGTH, "内容太长，超出了该模型的上下文上限，请缩短要解释的内容。"),
-        (LLMErrorCode.NETWORK, "连不上服务，请检查网络或服务地址。"),
-        (LLMErrorCode.UNKNOWN, "AI 服务出错，请稍后再试。"),
+        (LLMErrorCode.AUTH, "密钥不对或已经失效。请到设置里重新填一次。"),
+        (LLMErrorCode.RATE_LIMIT, "服务有点忙，请求被限流了。等几秒再点一次。"),
+        (
+            LLMErrorCode.INVALID_REQUEST,
+            "这个服务不接受当前的请求，多半是模型名写错或接口类型选错。请检查设置里的「模型」和「接口类型」。",
+        ),
+        (
+            LLMErrorCode.CONTEXT_LENGTH,
+            "要解释的内容太长，超过了模型一次能读的上限。请少选几行，或换一个上下文更大的模型。",
+        ),
+        (
+            LLMErrorCode.NETWORK,
+            "连不上服务。请检查网络，以及设置里的服务地址是否写对"
+            "（一般形如 https://api.xxx.com，不要带后面的路径）。",
+        ),
+        (
+            LLMErrorCode.UNKNOWN,
+            "服务端出错了，不是你的操作问题。过一会儿再试一次；反复失败就换个模型。",
+        ),
     ],
 )
 def test_b_facing_messages_are_frozen(code: LLMErrorCode, expected: str) -> None:
@@ -88,7 +101,7 @@ def test_key_from_store_reaches_the_ready_state(monkeypatch: pytest.MonkeyPatch)
 def test_doc_and_code_say_the_same_thing() -> None:
     """契约文档里写的文案必须与代码一致，否则 B 照着文档做会看到另一句话。"""
     doc = (Path(__file__).resolve().parents[2] / "docs" / "d-b-contract.md").read_text("utf-8")
-    assert "v1.1（2026-12-02 冻结）" in doc
+    assert "v1.2（2026-12-02 冻结）" in doc
     for code in (
         LLMErrorCode.AUTH,
         LLMErrorCode.RATE_LIMIT,
@@ -252,3 +265,19 @@ def test_solution_view_reports_infeasible_in_chinese() -> None:
     assert "无可行解" in line
     assert "让成本尽量低" in line
     assert "机时 ≤ 3" in line
+
+
+def test_capability_refusals_speak_chinese() -> None:
+    """B 直接把 user_message 显示给用户，不能出现 vision / tools 这种英文。"""
+    from mathagent.ai.errors import UnsupportedCapability, capability_label
+
+    known = UnsupportedCapability("vision", "openai-compatible")
+    assert "看图" in known.user_message
+    assert "vision" not in known.user_message
+
+    unknown = UnsupportedCapability("tools", "openai-compatible", known_unsupported=False)
+    assert "工具调用" in unknown.user_message
+    assert "tools" not in unknown.user_message
+
+    assert capability_label("json_mode") == "JSON 输出"
+    assert capability_label("something-new") == "something-new"
