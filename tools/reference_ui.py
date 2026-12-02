@@ -67,6 +67,10 @@ class ExplainWorker(QThread):
         self.finished_with.emit(outcome)
 
 
+# 关窗后仍在收尾的线程放这里，避免被 Python 提前回收
+_LINGER: list[ExplainWorker] = []
+
+
 class ReferenceWindow(QMainWindow):
     def __init__(self, auto: bool = False) -> None:
         super().__init__()
@@ -216,6 +220,27 @@ class ReferenceWindow(QMainWindow):
         self.text.appendPlainText(f"\n—— {status}{suffix}")
         self.explain.setEnabled(True)
         self.stop.setEnabled(False)
+
+    def closeEvent(self, event: object) -> None:
+        """关窗口时先让工作线程停下，别把还在跑的线程留给解释器收尸。
+
+        B 抄这段界面最容易漏掉这里：流式还没结束就关窗，QThread 仍在跑，
+        进程退出时要么报 "QThread: Destroyed while thread is still running"，
+        要么直接崩。按契约 §7：置停止标志、等它自己收尾，**不 terminate**。
+        """
+        worker = self._worker
+        if worker is not None and worker.isRunning():
+            worker.request_stop()
+            if not worker.wait(5000):
+                # 5 秒还没停下说明取消链有问题；宁可让它脱离窗口自行收尾，
+                # 也不 terminate（契约 §7 明确禁止）。
+                worker.setParent(None)
+                _LINGER.append(worker)
+                worker.finished.connect(
+                    lambda: _LINGER.remove(worker) if worker in _LINGER else None
+                )
+                print("警告：工作线程 5 秒内没有停下，已脱离窗口自行收尾。", file=sys.stderr)
+        super().closeEvent(event)  # type: ignore[arg-type]
 
 
 def main() -> int:

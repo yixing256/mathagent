@@ -18,6 +18,20 @@ from .profiles import ProviderProfile, base_url_from_env
 from .secure_store import SecretStore
 from .transport import MAX_RETRIES, STREAM_IDLE_TIMEOUT, Transport, retry_delay
 
+# 一条流最多允许跑多久（秒）。空闲超时防"卡住不动"，这一条防"慢慢磨"。
+TOTAL_STREAM_BUDGET = 600.0
+
+
+def _positive_float(raw: str | None, default: float) -> float:
+    """环境变量转正数；写错就当没写，不让一个手滑的配置把功能关死。"""
+    if raw is None:
+        return default
+    try:
+        value = float(raw.strip())
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
+
 
 def _headers(profile: ProviderProfile, api_key: str) -> dict[str, str]:
     if profile.protocol == "anthropic":
@@ -59,6 +73,10 @@ class LLMClient:
         mode = thinking or self._env.get("MATHAGENT_LLM_THINKING") or "auto"
         self._thinking_mode = mode.lower()
         self._thinking_rejected = False
+        # 整条流的总预算：空闲超时只防"卡住不动"，防不了"每 299 秒吐一个字"。
+        self._total_budget = _positive_float(
+            self._env.get("MATHAGENT_LLM_TOTAL_TIMEOUT_S"), TOTAL_STREAM_BUDGET
+        )
 
     # ---- 解析配置（缺 Key / 地址不是崩溃，而是可显示的错误）----
     def resolve(self) -> tuple[str, str]:
@@ -111,6 +129,7 @@ class LLMClient:
         payload = builder.build_payload(request, self.profile, stream=True, extra=extra)
 
         attempt = 0
+        started = time.monotonic()
         while True:
             emitted = False
             try:
@@ -123,6 +142,16 @@ class LLMClient:
                 )
                 for chunk in builder.parse_stream(lines):
                     emitted = True
+                    if time.monotonic() - started > self._total_budget:
+                        raise LLMError(
+                            LLMErrorCode.NETWORK,
+                            f"stream exceeded {self._total_budget:.0f}s budget",
+                            user_message=(
+                                "这次回答太久还没结束，已经先停下了。"
+                                "可以再点一次，或者换一个更快的模型。"
+                            ),
+                            retry=False,
+                        )
                     yield chunk
                 return
             except LLMError as exc:
@@ -136,6 +165,16 @@ class LLMClient:
                     continue
                 if not exc.retryable or attempt >= MAX_RETRIES:
                     raise
+                if time.monotonic() - started > self._total_budget:
+                    raise LLMError(
+                        LLMErrorCode.NETWORK,
+                        "retry budget exhausted",
+                        user_message=(
+                            "这次回答太久还没结束，已经先停下了。"
+                            "可以再点一次，或者换一个更快的模型。"
+                        ),
+                        retry=False,
+                    ) from exc
                 delay = exc.retry_after if exc.retry_after is not None else retry_delay(attempt)
                 self.transport.wait(delay, should_stop)
                 attempt += 1
@@ -229,12 +268,37 @@ def load_env_file(path: Path | str | None = None) -> dict[str, str]:
     return values
 
 
+def env_file_candidates(cwd: Path | str | None = None) -> list[Path]:
+    """按优先级列出 `.env` 的候选位置（角色包 §4：用户级 `.env`）。
+
+    顺序：显式指定的 `MATHAGENT_ENV_FILE` → 用户目录 `%APPDATA%\\mathagent\\.env`
+    → 当前工作目录 `.env`。打包后从开始菜单启动时 cwd 往往是安装目录甚至
+    System32，所以"用户级"这一档必须排在前面，否则用户写的 `.env` 永远读不到。
+    """
+    candidates: list[Path] = []
+    explicit = os.environ.get("MATHAGENT_ENV_FILE", "").strip()
+    if explicit:
+        candidates.append(Path(explicit))
+    appdata = os.environ.get("APPDATA", "").strip()
+    if appdata:
+        candidates.append(Path(appdata) / "mathagent" / ".env")
+    candidates.append((Path(cwd) if cwd is not None else Path()) / ".env")
+    return candidates
+
+
 def default_env(cwd: Path | str | None = None) -> dict[str, str]:
-    """进程环境为准，缺的字段用本机 `.env` 补（角色包 §4 的第二优先级）。"""
+    """进程环境为准，缺的字段用第一个存在的 `.env` 补（角色包 §4 的第二优先级）。
+
+    用的是"命中即止"：找到第一个能读的文件就不再往后看，免得同一台机器上
+    两个 `.env` 各写一半、用户自己也说不清哪来的值。
+    """
     merged = dict(os.environ)
-    base = Path(cwd) if cwd is not None else Path()
-    for name, value in load_env_file(base / ".env").items():
-        merged.setdefault(name, value)
+    for path in env_file_candidates(cwd):
+        if not path.is_file():
+            continue
+        for name, value in load_env_file(path).items():
+            merged.setdefault(name, value)
+        break
     return merged
 
 

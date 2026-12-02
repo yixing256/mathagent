@@ -89,6 +89,21 @@ def test_incomplete_run_is_an_error_not_an_exception() -> None:
     assert outcome.text == ""
 
 
+def test_capability_refusal_is_distinguishable_by_message_prefix() -> None:
+    """九类码里没有「能力不够」，B 只能靠文案开头区分——这条守住那个约定。"""
+    from mathagent.ai.errors import UnsupportedCapability
+
+    known = UnsupportedCapability("vision", "openai-compatible", known_unsupported=True)
+    unknown = UnsupportedCapability("vision", "openai-compatible", known_unsupported=False)
+
+    assert known.code is LLMErrorCode.INVALID_REQUEST
+    assert known.user_message.startswith("当前模型不支持")
+    assert unknown.user_message.startswith("还不能确认这个模型支持")
+
+    doc = (Path(__file__).resolve().parents[2] / "docs" / "d-b-contract.md").read_text("utf-8")
+    assert "以「当前模型不支持」" in doc, "文档里必须写清这个约定，否则 B 只能猜"
+
+
 def test_key_from_store_reaches_the_ready_state(monkeypatch: pytest.MonkeyPatch) -> None:
     from mathagent.ai.secure_store import MemoryStore
 
