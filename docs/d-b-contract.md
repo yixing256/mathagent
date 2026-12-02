@@ -1,0 +1,134 @@
+# D ↔ B 接口契约 v1.1（2026-12-02 冻结）
+
+D 是「解释层」，B 是「界面与图表」。这份文档只写两边交界处，谁也别越界。
+冻结之后，任何一侧改字段都要先改这份文档、改版本号，再改代码。
+
+**从哪 import**：只认 `mathagent.services.api`（`ExplainService`、`ExplainOutcome`、
+`run_from_solution`、`KeyringStore`）；内部模块名会变，这个名字不会。
+照着抄的接线步骤见 `docs/integration.md`，可运行的样子见 `tools/reference_ui.py`。
+
+v1.1 相对 v1 只有三处：`status` 认 E 的六个值、`objective_text` 与数字 `objective` 分开、
+`outcome.retry_after` 可显示限流倒计时。字段没删，只加。别再按§4 的四种状态写死分支。
+
+
+## 1 边界
+
+| 谁 | 负责 |
+| --- | --- |
+| D | 请求组装、协议适配、流式分片、错误归一、用量统计、记录生成 |
+| B | 设置页（填地址/Key/模型）、结果面板上的「解释」按钮、逐字显示、错误提示样式 |
+
+D 不碰 Qt；B 不碰 httpx。两边只通过下面三个入口和两个数据结构打交道。
+
+## 2 设置页三态
+
+B 调 `ExplainService.settings_state()`，返回 `(status, hint)`：
+
+| status | 界面表现 | hint（原样显示） |
+| --- | --- | --- |
+| `not_configured` | 「解释」按钮置灰 | 还没有填写服务地址，请在设置里填写。 |
+| `not_configured`（有地址没密钥） | 同上 | 还没有配置密钥，请在设置里填写。 |
+| `ready` | 可点，流式出字 | 可以回答。 |
+| `one_shot` | 可点，先提示一句 | 该服务不支持流式回答，回答会一次性出现。 |
+
+状态在设置保存后重新取一次即可，不必轮询。
+
+## 3 调用形状
+
+```python
+outcome = service.explain(run, on_delta=emit, should_stop=stopped)
+```
+
+- `run`：`RunView`（见 §4），由 A/E 提供，D 只读。
+- `on_delta(text: str)`：每来一段文字调一次。**它在工作线程里被调用**，B 必须用
+  `Signal(str)` 转回界面线程，不能直接改控件。
+- `should_stop() -> bool`：B 在用户点「停止」时返回 True。D 每 100ms 查一次，
+  1 秒内返回 `canceled`，已收到的半句仍会写进记录。
+- 返回 `ExplainOutcome`：`status`、`text`、`user_message`、`code`、`usage`、`record`、
+  `retry_after`（服务说了「X 秒后再试」时才有，见 §5）。
+
+## 4 RunView：B 交给 D 的东西
+
+```python
+RunView = {
+  "run_id": "run-4",              # 必填，A 生成
+  "objective_text": "最大化利润",   # 必填（早期叫 objective，也认）
+  "status": "optimal",            # 必填，见下面的六个词
+  "variables": [                  # 推荐；可为空列表
+      {"name": "甲", "value": 2.0, "unit": "批"},
+  ],
+  "constraints": [                # 可选
+      {"text": "机时 ≤ 4", "slack": 0.0},
+  ],
+  "objective_value": 10.0,        # 可选
+  "objective_unit": "万元",        # 可选
+}
+```
+
+**也认 E 的 `Solution` 原样**：`values` 是「变量名 → 数值」字典时按字典展开；同名映射
+`units` 提供单位；数字型的 `objective` 当作目标值。单位缺失就不显示单位，不报错。
+注意 `objective` 这个名字在两种数据里含义不同（契约里是目标那句话，`Solution` 里是目标值），
+新代码请用 `objective_text` 表示那句话。
+
+**不想自己拼 dict**：`mathagent.services.solution_view.run_from_solution(problem, solution, run_id)`
+把 E 的 `Problem`/`Solution` 原样折成上面这条记录（不 import E 的代码，按属性名读）；
+`problem` 里没有目标那句话，函数会按 `direction` 生成「让目标尽量大/小」。
+
+`status` 取 E 的 `SolveStatus` 六个值：
+`optimal` / `infeasible` / `unbounded` / `limit_reached` / `numerical_failure` / `invalid_input`。
+前四个是早期契约里的说法，另外三个依次显示为「在时间上限内没解完」「数值上算不下去」「题目数据有问题」。
+
+缺 `run_id`/`objective_text`（或 `objective`）/`status` 时 D 不抛异常，返回 `error` + `invalid_request`，
+`user_message` 是「这条结果的数据不完整，无法解释」。B 照常显示这句即可。
+
+## 5 错误：B 只需要认识六种
+
+| code | 界面提示（原样显示） |
+| --- | --- |
+| `auth` | 密钥无效或已过期，请在设置中重新填写。 |
+| `rate_limit` | 请求太频繁，已暂停，请稍后再试。 |
+| `context_length` | 内容太长，超出了该模型的上下文上限，请缩短要解释的内容。 |
+| `network` | 连不上服务，请检查网络或服务地址。 |
+| `invalid_request` | 请求参数不被该服务接受，请检查模型名称与设置。 |
+| `canceled` | （不提示，只把已收到的文字留下并标注「已停止」） |
+| 其它 | AI 服务出错，请稍后再试。 |
+
+`status` 只有三种：`ok` / `error` / `canceled`。
+
+**B 不用自己再加超时**：D 内部连接超时 5 秒（`00-base` 上限是 10 秒），域名写错会立刻返回 `network`（实测 0.28 秒），端口写错最坏约 15 秒（三次尝试）；界面只要按上表原样显示即可。
+
+**限流时可以显示倒计时**：`outcome.retry_after` 是服务自己给的「几秒后再试」（没有就给 `None`）。想显示就写成「请 7 秒后再试」，不想显示就忽略——文案表不用改。
+
+## 6 密钥：B 只能这样碰
+
+```python
+store = KeyringStore()          # 系统凭据管理器
+store.set("openai-compatible", key)
+store.get("openai-compatible")  # 无则 None
+store.delete("openai-compatible")
+```
+
+- 输入框显示时用 `mask_key(key)`（只留后四位）。
+- 禁止把 Key 写进日志、异常信息、项目文件。D 的日志里已经做了脱敏，B 也别破坏。
+- 用户没填 Key 时走环境变量兜底，这是 D 的事，B 不用管。
+
+## 7 线程与取消
+
+- 禁止在 GUI 线程里调 `explain()`，用 `QThread` 包一层。
+- 取消：置标志位，等线程结束；不要 `terminate()`。
+- 一次结果允许发起多次解释，每次都是独立记录；同一个 `run_id` 下会有多条。
+
+## 8 B 侧自测清单（做完这六条就算接通）
+
+1. 没填地址时按钮是灰的，提示文案与 §2 一致。
+2. 填好能用 https 地址后，按钮可点，文字逐段出现。
+3. 故意填错 Key，出现「密钥无效或已过期…」，且日志里看不到完整 Key。
+4. 点「停止」后 1 秒内停下，已出现的那半句不消失。
+5. 关掉网络，出现「连不上模型服务…」而不是卡死。
+6. 同一结果连点两次，得到两条独立记录，都能在项目里找到。
+
+## 9 冻结方式
+
+两边过一遍，改完这份文档后把日期写进标题（v1 → v1.1），再各写一条契约测试：
+B 侧一条（三态文案），D 侧一条（`settings_state()` 返回值）。之后谁改字段谁先改文档。
+
