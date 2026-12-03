@@ -145,3 +145,19 @@ def test_dns_failure_is_not_retried() -> None:
         list(fake.stream_lines("https://no-such-host.invalid/v1/chat/completions", {}, {}))
     assert info.value.code is LLMErrorCode.NETWORK
     assert info.value.retryable is False, "解析失败重试没有意义"
+
+
+def test_connect_failure_is_not_retried() -> None:
+    """端口写错（连不上）也别试三次：用户改的是地址，不是等网络恢复。"""
+
+    class _Client:
+        def stream(self, *args: object, **kwargs: object) -> object:
+            request = httpx.Request("POST", "https://api.deepseek.com:9/v1/chat/completions")
+            raise httpx.ConnectError("Connection refused", request=request)
+
+    fake = Transport()
+    fake._client = _Client()  # type: ignore[assignment]
+    with pytest.raises(LLMError) as info:
+        list(fake.stream_lines("https://api.deepseek.com:9/v1/chat/completions", {}, {}))
+    assert info.value.code is LLMErrorCode.NETWORK
+    assert info.value.retryable is False, "连接阶段失败重试没有意义"

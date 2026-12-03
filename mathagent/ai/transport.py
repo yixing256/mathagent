@@ -96,7 +96,14 @@ class Transport:
         except httpx.TimeoutException as exc:
             raise LLMError(LLMErrorCode.NETWORK, f"stream idle timeout: {exc}") from exc
         except httpx.HTTPError as exc:
-            raise LLMError(LLMErrorCode.NETWORK, str(exc), retry=not _is_dns_failure(exc)) from exc
+            # 连接阶段失败（DNS 解析不出来、端口不通、TCP 建不起来）一律不重试：
+            # 地址/端口是用户手填的，再试两次只是让他多等 20 秒。读不到数据的
+            # 抖动走上面的超时分支，那里才考虑重试。
+            raise LLMError(
+                LLMErrorCode.NETWORK,
+                str(exc),
+                retry=not _is_connect_failure(exc),
+            ) from exc
 
 
 DNS_MARKERS = (
@@ -105,6 +112,11 @@ DNS_MARKERS = (
     "nodename nor servname",
     "no address associated",
 )
+
+
+def _is_connect_failure(exc: httpx.HTTPError) -> bool:
+    """连接阶段就失败的，重试没有意义：地址或端口写错了，第三次也不会变对。"""
+    return isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout)
 
 
 def _is_dns_failure(exc: httpx.HTTPError) -> bool:
