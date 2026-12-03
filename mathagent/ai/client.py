@@ -50,7 +50,12 @@ def _headers(profile: ProviderProfile, api_key: str) -> dict[str, str]:
 
 def _endpoint(profile: ProviderProfile, base_url: str) -> str:
     suffix = "/messages" if profile.protocol == "anthropic" else "/chat/completions"
-    return base_url.rstrip("/") + suffix
+    base = base_url.rstrip("/")
+    # 用户把整个接口地址粘进来（设置页照抄文档时很常见）：不再拼第二遍，
+    # 否则会变成 .../chat/completions/chat/completions，被服务端当成路径写错。
+    if base.endswith(suffix):
+        return base
+    return base + suffix
 
 
 class LLMClient:
@@ -120,6 +125,9 @@ class LLMClient:
     def stream(
         self, request: LLMRequest, should_stop: Callable[[], bool] | None = None
     ) -> Iterator[LLMChunk]:
+        if should_stop is not None and should_stop():
+            # 用户已经点了停止：连请求都不要发，别白花一次调用。
+            raise LLMError(LLMErrorCode.CANCELED, "stopped before sending the request")
         self._capabilities_for(request)
         base_url, api_key = self.resolve()
         url = _endpoint(self.profile, base_url)
@@ -249,6 +257,10 @@ def load_env_file(path: Path | str | None = None) -> dict[str, str]:
 
     读不到文件就当空；格式坏的行直接跳过——这是用户手写的文件，
     不该因为多打了几个空格就整个程序起不来。
+
+    还认两种常见手误：`export KEY=VALUE`（照抄 shell 教程）与行尾注释
+    `KEY=abc  # 说明`。行尾注释只在引号外、且前面有空白时才算注释，
+    免得把密钥里合法的 `#` 吃掉。
     """
     target = Path(path) if path is not None else Path(".env")
     values: dict[str, str] = {}
@@ -262,10 +274,29 @@ def load_env_file(path: Path | str | None = None) -> dict[str, str]:
             continue
         name, _, value = line.partition("=")
         name = name.strip()
+        if name.lower().startswith("export "):
+            name = name[7:].strip()
         if not name:
             continue
-        values[name] = value.strip().strip('"').strip("'")
+        values[name] = _env_value(value)
     return values
+
+
+def _env_value(raw: str) -> str:
+    """去掉两端空白与引号；引号外的行尾注释也去掉。"""
+    value = raw.strip()
+    if value[:1] in {'"', "'"}:
+        quote = value[0]
+        end = value.find(quote, 1)
+        if end > 0:
+            return value[1:end]
+        return value[1:]
+    for marker in (" #", "\t#"):
+        position = value.find(marker)
+        if position >= 0:
+            value = value[:position]
+            break
+    return value.strip()
 
 
 def env_file_candidates(cwd: Path | str | None = None) -> list[Path]:

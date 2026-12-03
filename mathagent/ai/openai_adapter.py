@@ -167,7 +167,11 @@ def _error_of(error: Mapping[str, Any]) -> LLMError:
 
 
 def parse_stream(lines: Iterable[str]) -> Iterator[LLMChunk]:
-    """整条流只补一个 DONE：已有 finish_reason 时不再重复报。"""
+    """整条流只补一个 DONE：已有 finish_reason 时不再重复报。
+
+    **收尾必须看得见**：连接被网关掐断、模型还没说完就 EOF 时，
+    这里要抛错而不是安静结束——否则半句话会被当成完整答案显示给用户。
+    """
     finished = False
     for line in lines:
         for chunk in parse_line(line):
@@ -176,3 +180,10 @@ def parse_stream(lines: Iterable[str]) -> Iterator[LLMChunk]:
                     continue
                 finished = True
             yield chunk
+    if not finished:
+        raise LLMError(
+            LLMErrorCode.NETWORK,
+            "stream ended without finish_reason or [DONE]",
+            user_message="回答还没说完就断了，已经收到的部分保留在上面。可以再点一次。",
+            retry=False,
+        )

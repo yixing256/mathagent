@@ -136,8 +136,8 @@ def test_mid_stream_break_keeps_partial_text_and_does_not_retry():
         "variables": [{"name": "甲", "value": 2, "unit": "批"}],
     }
     outcome = svc.explain(run)
-    assert outcome.status == "interrupted"
-    assert outcome.text == "甲可以"
+    assert outcome.status == "error", "契约只有 ok/error/canceled，断流属于 error"
+    assert outcome.text == "甲可以", "已经收到的半句要保留给界面"
     assert outcome.code == LLMErrorCode.NETWORK.value
     assert fake.calls == 1, "已经吐过正文就不该重试，否则用户会看到重复内容"
     assert run["explanations"][0]["text"] == "甲可以"

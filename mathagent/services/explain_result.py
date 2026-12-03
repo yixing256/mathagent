@@ -13,6 +13,7 @@ from typing import Any, Protocol
 from ..ai.client import LLMClient
 from ..ai.contracts import ChunkKind, FinishReason, LLMRequest, Message, Usage
 from ..ai.errors import LLMError, LLMErrorCode
+from ..ai.profiles import capabilities_for
 
 DEFAULT_SYSTEM = (
     "你是数学建模助手的解释员。只根据用户给出的计算结果，用中文解释这个结果，"
@@ -165,7 +166,7 @@ def _append_record(run: RunView | MutableMapping[str, Any], record: dict[str, An
 
 @dataclass
 class ExplainOutcome:
-    status: str  # ok | interrupted | cancelled | error
+    status: str  # 契约只有三种：ok | error | canceled
     text: str = ""
     user_message: str = ""
     code: str = ""
@@ -181,12 +182,20 @@ class ExplainService:
         self.system = system
 
     def settings_state(self) -> tuple[str, str]:
-        """给设置页用的三种状态：未配置 / 可回答 / 只能一次全文。"""
+        """给设置页用的三种状态：未配置 / 可回答 / 只能一次全文。
+
+        缺地址、缺密钥、缺模型都算「未配置」——只有前两项齐了却报「可以回答」，
+        用户点下去会立刻吃一个 invalid_request，比直接说没配好更难懂。
+        """
         try:
             self.client.resolve()
         except LLMError as exc:
             return "not_configured", exc.user_message
-        if not self.client.profile.capabilities.supports("stream"):
+        model = self.client.profile.default_model.strip()
+        if not model:
+            return "not_configured", "还没有选择模型，请在设置里填写。"
+        caps = capabilities_for(self.client.profile, model)
+        if not caps.supports("stream"):
             return "one_shot", "该服务不支持流式回答，回答会一次性出现。"
         return "ready", "可以回答。"
 
@@ -241,11 +250,9 @@ class ExplainService:
                     finish = chunk.finish_reason
         except LLMError as exc:
             text = "".join(parts)
-            status = (
-                "cancelled"
-                if exc.code is LLMErrorCode.CANCELED
-                else ("interrupted" if text else "error")
-            )
+            # 契约定死三种 status：取消就是 canceled（不是 cancelled），
+            # 收到半句后出错仍然算 error——文字留在 outcome.text 里给界面保留。
+            status = "canceled" if exc.code is LLMErrorCode.CANCELED else "error"
             outcome = ExplainOutcome(
                 status,
                 text,

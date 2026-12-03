@@ -153,3 +153,11 @@ def parse_stream(lines: Iterable[str]) -> Iterator[LLMChunk]:
             yield LLMChunk(ChunkKind.DONE)
         elif event == "error":
             raise _error_of(str((data.get("error") or {}).get("type", "")), data.get("error") or {})
+    if not finished:
+        # 连接在 message_stop 之前就断了：半句话不能当完整答案。
+        raise LLMError(
+            LLMErrorCode.PROTOCOL,
+            "anthropic stream ended before message_stop",
+            user_message="回答还没说完就断了，已经收到的部分保留在上面。可以再点一次。",
+            retry=False,
+        )

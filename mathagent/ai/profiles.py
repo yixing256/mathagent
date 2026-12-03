@@ -133,13 +133,24 @@ ANTHROPIC_COMPATIBLE = ProviderProfile(
 )
 
 
+_PREFIX_BOUNDARIES = "-._:/"
+
+
+def _prefix_hit(wanted: str, prefix: str) -> bool:
+    """前缀匹配要落在词边界上：`deepseek-flash` 不该认领 `deepseek-flashlite`。"""
+    if not prefix or not wanted.startswith(prefix):
+        return False
+    rest = wanted[len(prefix) :]
+    return not rest or rest[0] in _PREFIX_BOUNDARIES
+
+
 def capabilities_for(profile: ProviderProfile, model: str) -> Capabilities:
     """按最长前缀匹配模型实测表；没命中就退回协议默认（保守）。"""
     wanted = (model or "").strip().lower()
     best_prefix = ""
     best: Capabilities | None = None
     for prefix, caps in profile.model_capabilities.items():
-        if wanted.startswith(prefix) and len(prefix) > len(best_prefix):
+        if _prefix_hit(wanted, prefix) and len(prefix) > len(best_prefix):
             best_prefix, best = prefix, caps
     return best if best is not None else profile.capabilities
 
@@ -149,10 +160,10 @@ def verified_model(profile: ProviderProfile, model: str) -> str | None:
     wanted = (model or "").strip().lower()
     if not wanted:
         return None
-    for prefix in profile.model_capabilities:
-        if wanted.startswith(prefix):
-            return prefix
-    return None
+    hits = [prefix for prefix in profile.model_capabilities if _prefix_hit(wanted, prefix)]
+    if not hits:
+        return None
+    return max(hits, key=len)
 
 
 def model_note(profile: ProviderProfile, model: str) -> str:

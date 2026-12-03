@@ -26,8 +26,10 @@ NOT_CONFIGURED_KEY = "还没有配置密钥，请在设置里填写。"
 ONE_SHOT = "该服务不支持流式回答，回答会一次性出现。"
 
 
-def service(env: dict[str, str], profile=OPENAI_COMPATIBLE) -> ExplainService:
-    client = LLMClient(profile, transport_returning(""), env)
+def service(env: dict[str, str], profile=None) -> ExplainService:
+    # 真实档位由设置页填过模型；这里补上，否则 settings_state 会（正确地）说没配好。
+    real = profile or dataclasses.replace(OPENAI_COMPATIBLE, default_model="deepseek-flash")
+    client = LLMClient(real, transport_returning(""), env)
     return ExplainService(client)
 
 
@@ -48,8 +50,22 @@ def test_configured_profile_is_ready() -> None:
 
 def test_profile_without_stream_is_one_shot() -> None:
     caps = Capabilities({**dict(OPENAI_COMPATIBLE.capabilities), "stream": Capability.UNSUPPORTED})
-    profile = dataclasses.replace(OPENAI_COMPATIBLE, capabilities=caps)
+    profile = dataclasses.replace(
+        OPENAI_COMPATIBLE,
+        capabilities=caps,
+        default_model="deepseek-flash",
+        model_capabilities={},  # 不让实测表把 stream 改回支持
+    )
     assert service(FAKE_ENV, profile).settings_state() == ("one_shot", ONE_SHOT)
+
+
+def test_model_missing_is_not_reported_as_ready() -> None:
+    """只有地址和密钥、没填模型时不能说「可以回答」——点下去立刻就会失败。"""
+    profile = dataclasses.replace(OPENAI_COMPATIBLE, default_model="")
+    assert service(FAKE_ENV, profile).settings_state() == (
+        "not_configured",
+        "还没有选择模型，请在设置里填写。",
+    )
 
 
 @pytest.mark.parametrize(
@@ -108,7 +124,8 @@ def test_key_from_store_reaches_the_ready_state(monkeypatch: pytest.MonkeyPatch)
     from mathagent.ai.secure_store import MemoryStore
 
     env = {"MATHAGENT_LLM_BASE_URL_OPENAI_COMPATIBLE": "https://example.invalid/v1"}
-    client = LLMClient(OPENAI_COMPATIBLE, transport_returning(""), env, store=MemoryStore())
+    profile = dataclasses.replace(OPENAI_COMPATIBLE, default_model="deepseek-flash")
+    client = LLMClient(profile, transport_returning(""), env, store=MemoryStore())
     client.store.set(OPENAI_COMPATIBLE.name, FAKE_KEY)  # type: ignore[union-attr]
     assert ExplainService(client).settings_state() == ("ready", "可以回答。")
 
@@ -116,7 +133,7 @@ def test_key_from_store_reaches_the_ready_state(monkeypatch: pytest.MonkeyPatch)
 def test_doc_and_code_say_the_same_thing() -> None:
     """契约文档里写的文案必须与代码一致，否则 B 照着文档做会看到另一句话。"""
     doc = (Path(__file__).resolve().parents[2] / "docs" / "d-b-contract.md").read_text("utf-8")
-    assert "v1.4（2026-12-03 冻结）" in doc
+    assert "v1.5（2026-12-03 冻结）" in doc
     for code in (
         LLMErrorCode.AUTH,
         LLMErrorCode.RATE_LIMIT,
