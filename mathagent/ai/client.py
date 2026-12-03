@@ -14,7 +14,7 @@ from typing import Any
 from . import anthropic_adapter, openai_adapter
 from .contracts import ChunkKind, FinishReason, LLMChunk, LLMRequest, LLMResponse, Usage
 from .errors import LLMError, LLMErrorCode, UnsupportedCapability
-from .profiles import ProviderProfile, base_url_from_env
+from .profiles import ProviderProfile, base_url_from_env, capabilities_for
 from .secure_store import SecretStore
 from .transport import MAX_RETRIES, STREAM_IDLE_TIMEOUT, Transport, retry_delay
 
@@ -107,7 +107,7 @@ class LLMClient:
                 "empty model",
                 user_message="还没有选择模型，请在设置里填写。",
             )
-        caps = self.profile.capabilities
+        caps = capabilities_for(self.profile, request.model or self.profile.default_model)
         caps.require("stream")
         if any(m.attachments for m in request.messages) and not caps.supports("vision"):
             raise UnsupportedCapability("vision", self.profile.name)

@@ -4,7 +4,14 @@ import pytest
 from mathagent.ai.capability import DIMENSIONS
 from mathagent.ai.contracts import Capability
 from mathagent.ai.errors import LLMError, LLMErrorCode
-from mathagent.ai.profiles import OPENAI_COMPATIBLE, ProfileRegistry, base_url_from_env
+from mathagent.ai.profiles import (
+    OPENAI_COMPATIBLE,
+    ProfileRegistry,
+    base_url_from_env,
+    capabilities_for,
+    model_note,
+    verified_model,
+)
 
 from tests.contract.helpers import profile_with
 
@@ -39,10 +46,29 @@ def test_unknown_is_not_a_silent_yes():
 
 
 def test_measured_dimensions_are_no_longer_unknown():
-    """2026-12-01 用 deepseek-flash 实测过的那几项，不该再挂在 UNKNOWN 上。"""
-    caps = OPENAI_COMPATIBLE.capabilities
+    """2026-12-01/03 用 deepseek-flash 实测过的那几项，在模型表里不该再是 UNKNOWN。"""
+    caps = capabilities_for(OPENAI_COMPATIBLE, "deepseek-flash")
     for name in ("tools", "json_mode", "vision", "thinking", "usage", "stop", "max_tokens"):
         assert caps.of(name) is Capability.SUPPORTED, name
+
+
+def test_unmeasured_model_falls_back_to_conservative_protocol_defaults():
+    """没实测过的模型不能继承别家的结论：工具、JSON 都该是 unknown。"""
+    caps = capabilities_for(OPENAI_COMPATIBLE, "some-other-vendor-model")
+    for name in ("tools", "json_mode", "vision", "thinking", "usage"):
+        assert caps.of(name) is Capability.UNKNOWN, name
+    assert caps.of("stream") is Capability.SUPPORTED, "流式是协议保证的"
+
+
+def test_model_matching_is_prefix_and_case_insensitive():
+    assert verified_model(OPENAI_COMPATIBLE, "DeepSeek-Flash-0901") == "deepseek-flash"
+    assert verified_model(OPENAI_COMPATIBLE, "deepseek-chat") == "deepseek-chat"
+    assert verified_model(OPENAI_COMPATIBLE, "unknown-model") is None
+
+
+def test_model_note_tells_b_users_when_model_is_unmeasured():
+    assert "测过了" in model_note(OPENAI_COMPATIBLE, "deepseek-flash")
+    assert "还没实测过" in model_note(OPENAI_COMPATIBLE, "whatever-1")
 
 
 def test_base_url_must_be_https():

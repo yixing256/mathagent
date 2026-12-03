@@ -19,7 +19,7 @@ from mathagent.ai.profiles import OPENAI_COMPATIBLE
 from tests.contract.helpers import read_fixture
 
 
-def request(tools: bool = False) -> LLMRequest:
+def request(tools: bool = False, model: str = "deepseek-flash") -> LLMRequest:
     return LLMRequest(
         messages=(Message("user", "甲 2 批，乙 2 批，目标值 10 万元"),),
         system="你是解释员",
@@ -27,7 +27,7 @@ def request(tools: bool = False) -> LLMRequest:
         temperature=0.2,
         stop=("END",),
         tools=(ToolSpec("lookup", "查表"),) if tools else (),
-        model="domestic-model",
+        model=model,
         stream=True,
         metadata={"run_id": "run-4"},
     )
@@ -58,7 +58,8 @@ def test_tools_are_not_sent_when_matrix_says_unknown():
             profile="test-unknown-tools",
         ),
     )
-    payload = openai_adapter.build_payload(request(tools=True), unknown)
+    # 用没实测过的模型名，才会落到 profile.capabilities 这一层
+    payload = openai_adapter.build_payload(request(tools=True, model="domestic-model"), unknown)
     assert "tools" not in payload
 
 

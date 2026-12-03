@@ -75,3 +75,16 @@ $env:MATHAGENT_LLM_MODEL_OPENAI_COMPATIBLE='deepseek-flash'
 
 换服务、换模型、换协议（`--protocol anthropic`）后重跑这两条，再改 `profiles.py`
 与本文档。结论有变化时两边要一起改，别只改代码。
+
+## 2026-12-03：能力矩阵改成两层
+
+以前把「OpenAI 兼容」当成一个整体，实测 `deepseek-flash` 支持工具调用，就等于宣布所有 OpenAI 兼容服务都支持——这是错的：同一家接口下面的模型也不一样。
+
+现在分两层：
+
+1. **协议默认**（`OPENAI_PROTOCOL_DEFAULTS` / `ANTHROPIC_PROTOCOL_DEFAULTS`）：协议保证的写 `supported`，其余（`tools`、`json_mode`、`vision`、`thinking`、`usage`）一律 `unknown`；
+2. **模型实测**（`MODEL_CAPABILITIES`）：只登记真打过、写了日期的模型，按前缀匹配、大小写不敏感，例如 `deepseek-flash`。
+
+没命中实测表的模型，能力查询会回落到协议默认，也就是「先当不支持」。`model_note(profile, model)` 会给 B 一句能直接显示的中文说明。
+
+代价：用户换了没测过的模型，工具图像 JSON 这些功能会被先拦下来，提示「还不能确认这个模型支持……」。这是有意的——静默降级比拦下来更难查。

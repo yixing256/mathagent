@@ -180,9 +180,14 @@ def test_unsupported_capability_refuses_before_any_request():
 def test_supported_capability_is_actually_sent():
     calls: list[dict] = []
     transport = transport_returning(read_fixture("openai_stream.sse"), calls=calls)
-    client = LLMClient(profile_with_model(), transport, FAKE_ENV)
-    list(client.stream(request(response_format={"type": "json_object"})))
-    assert calls, "json_mode 在 OpenAI 档案里声明 supported，就应当真的发出去"
+    # 两层矩阵：字段发不发由「这个模型实测过什么」决定，所以用一个实测过的模型
+    client = LLMClient(
+        dataclasses.replace(OPENAI_COMPATIBLE, default_model="deepseek-flash"),
+        transport,
+        FAKE_ENV,
+    )
+    list(client.stream(request(model="deepseek-flash", response_format={"type": "json_object"})))
+    assert calls, "json_mode 在 deepseek-flash 的模型表里实测支持，就应当真的发出去"
 
 
 def test_chunk_kinds_are_only_the_four_contract_kinds():

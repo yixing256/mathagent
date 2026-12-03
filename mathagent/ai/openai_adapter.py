@@ -20,7 +20,7 @@ from .contracts import (
     Usage,
 )
 from .errors import LLMError, LLMErrorCode
-from .profiles import ProviderProfile
+from .profiles import ProviderProfile, capabilities_for
 
 _FINISH = {
     "stop": FinishReason.STOP,
@@ -67,7 +67,7 @@ def build_payload(
     stream: bool = True,
     extra: Mapping[str, object] | None = None,
 ) -> dict[str, Any]:
-    caps = profile.capabilities
+    caps = capabilities_for(profile, request.model or profile.default_model)
     messages: list[dict[str, Any]] = []
     if request.system:
         messages.append({"role": "system", "content": request.system})

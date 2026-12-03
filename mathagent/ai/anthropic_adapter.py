@@ -12,7 +12,7 @@ from typing import Any
 
 from .contracts import ChunkKind, FinishReason, LLMChunk, LLMRequest, Message, Usage
 from .errors import LLMError, LLMErrorCode
-from .profiles import ProviderProfile
+from .profiles import ProviderProfile, capabilities_for
 
 _STOP_REASON = {
     "end_turn": FinishReason.STOP,
@@ -54,7 +54,7 @@ def build_payload(
     stream: bool = True,
     extra: Mapping[str, object] | None = None,
 ) -> dict[str, Any]:
-    caps = profile.capabilities
+    caps = capabilities_for(profile, request.model or profile.default_model)
     # Anthropic 必填 max_tokens；默认值只从档案里取，不在这里写死数字。
     max_tokens = request.max_tokens or int(profile.defaults["max_tokens"])
     payload: dict[str, Any] = {
