@@ -296,3 +296,10 @@ def test_capability_refusals_speak_chinese() -> None:
 
     assert capability_label("json_mode") == "JSON 输出"
     assert capability_label("something-new") == "something-new"
+
+
+def test_goal_with_trailing_punctuation_does_not_double_up() -> None:
+    """「让利润尽量大。」拼进摘要后不该出现「。，」。"""
+    line = summary_line({"run_id": "r1", "status": "optimal", "objective_text": "让利润尽量大。"})
+    assert "。，" not in line
+    assert line.startswith("这次计算的目标是让利润尽量大，")

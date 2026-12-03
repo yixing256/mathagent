@@ -52,12 +52,17 @@ def _has_goal(run: RunView | Mapping[str, Any]) -> bool:
     return False
 
 
+def _clean_goal(text: str) -> str:
+    """目标描述会被拼进「…目标是{它}，…」。用户写「让利润尽量大。」时别拼成「。，」。"""
+    return text.strip().rstrip("。；，,;.").strip()
+
+
 def _goal_text(run: RunView | Mapping[str, Any]) -> str:
     """`objective` 在两种数据里含义不同：契约里是目标那句话，E 的 Solution 里是目标值。"""
     for name in ("objective_text", "goal"):
         text = _field(run, name)
-        if isinstance(text, str) and text:
-            return text
+        if isinstance(text, str) and text.strip():
+            return _clean_goal(text)
     value = _field(run, "objective")
     return value if isinstance(value, str) and value else "把这道题算清楚"
 
