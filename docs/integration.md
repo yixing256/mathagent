@@ -1,11 +1,29 @@
 # 接线指南：你只需要改三个文件
 
 D（AI 接入层）已经能跑，你**不需要读它的内部实现**，只 `import mathagent.services.api`。
-契约字段与文案以 `docs/d-b-contract.md`（v1.1，2026-12-02 冻结）为准；这里只讲「怎么接」。
+契约字段与文案以 `docs/d-b-contract.md`（v1.6，2026-12-03 冻结）为准；这里只讲「怎么接」。
 
 ---
 
 ## B：界面改三个地方
+
+### 0. 组装：把用户选的模型交给 D
+
+D 的内置档位没有默认模型，必须把设置页里的模型名传进去：
+
+```python
+import os
+from mathagent.services.api import ExplainService, KeyringStore, build_client
+
+store = KeyringStore()
+service = ExplainService(
+    build_client("openai", model_from_settings, os.environ, store)
+)
+```
+
+- 第一个参数选 `"openai"`（OpenAI 兼容，也认 `"openai-compatible"`）或 `"anthropic"`（也认 `"anthropic-compatible"`）；写错会当场报 `invalid_request`。
+- 第三个参数不传就读当前进程的环境变量，缺的再用本机 `.env` 补（和 D 内部顺序一致）；`store` 要和保存密钥用的是同一个，否则读不到刚存进去的 Key。
+- 用户换了模型或接口类型，重新组一次 `service`。
 
 ### 1. 设置页：保存密钥 + 刷新状态
 
@@ -15,11 +33,11 @@ from mathagent.services.api import ExplainService, KeyringStore
 store = KeyringStore()
 store.set("openai-compatible", key_from_input)     # 只写系统凭据管理器，不落盘
 
-state, message = service.settings_state()          # ("ready", "可以回答。") 三态之一
+state, message = service.settings_state()          # ("ready", "可以回答。") 两态之一
 ```
 
-三态文案直接显示 `message`；`not_configured` 时把「解释」按钮置灰，`one_shot` 时在按钮旁
-提示「该服务不支持流式，回答会一次性出现」。
+文案直接显示 `message`；`not_configured` 时把「解释」按钮置灰，只有 `ready` 才可点。
+（v1.6 起没有 `one_shot` 了：不能流式的模型也归到 `not_configured`，并给一句「请换一个模型」。）
 
 ### 2. 结果页：点按钮 → 开线程 → 收信号
 

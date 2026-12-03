@@ -106,23 +106,12 @@ class Transport:
             ) from exc
 
 
-DNS_MARKERS = (
-    "getaddrinfo",
-    "name or service not known",
-    "nodename nor servname",
-    "no address associated",
-)
-
-
 def _is_connect_failure(exc: httpx.HTTPError) -> bool:
-    """连接阶段就失败的，重试没有意义：地址或端口写错了，第三次也不会变对。"""
+    """连接阶段就失败的，重试没有意义：地址或端口写错了，第三次也不会变对。
+
+    DNS 解析失败也在这里面（它是 ConnectError 的一种），不需要单独判。
+    """
     return isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout)
-
-
-def _is_dns_failure(exc: httpx.HTTPError) -> bool:
-    """域名解析失败重试没有意义：地址写错了，第三次也不会变对。"""
-    message = str(exc).lower()
-    return isinstance(exc, httpx.ConnectError) and any(m in message for m in DNS_MARKERS)
 
 
 def _error_from_response(response: httpx.Response) -> LLMError:

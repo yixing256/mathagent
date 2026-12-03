@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from ..ai.client import LLMClient
-from ..ai.contracts import ChunkKind, FinishReason, LLMRequest, Message, Usage
+from ..ai.contracts import Capability, ChunkKind, FinishReason, LLMRequest, Message, Usage
 from ..ai.errors import LLMError, LLMErrorCode
 from ..ai.profiles import capabilities_for
 
@@ -108,7 +108,9 @@ def _num(value: Any) -> str:
 def _variables_of(run: RunView | Mapping[str, Any]) -> list[Mapping[str, Any]]:
     """E 的 Solution 给的是 values 字典（变量名 -> 数值），B 传的是列表，两种都收。"""
     variables = _field(run, "variables")
-    if variables:
+    # 只认列表：存坏的 JSON 里可能是数字/字符串，直接迭代会 TypeError，
+    # 而这类数据不该让整个解释流程崩在界面上。
+    if isinstance(variables, list | tuple) and variables:
         return [v for v in variables if isinstance(v, Mapping)]
     values = _field(run, "values")
     if isinstance(values, Mapping):
@@ -169,7 +171,8 @@ def summary_line(run: RunView | Mapping[str, Any]) -> str:
     value, unit = _objective_value(run)
     if value is not None:
         pieces.append(f"目标值为 {_num(value)}{unit}。")
-    constraints = _field(run, "constraints") or []
+    raw_constraints = _field(run, "constraints")
+    constraints = raw_constraints if isinstance(raw_constraints, list | tuple) else []
     limits = [_constraint_line(c) for c in constraints if isinstance(c, Mapping)]
     if limits:
         pieces.append("约束情况：" + _listing(limits, 6) + "。")
@@ -190,9 +193,14 @@ def _append_record(run: RunView | MutableMapping[str, Any], record: dict[str, An
         existing.append(record)
         return
     existing = getattr(run, "explanations", None)
-    if not isinstance(existing, list):
-        run.explanations = []
-    run.explanations.append(record)
+    try:
+        if not isinstance(existing, list):
+            run.explanations = []
+        run.explanations.append(record)
+    except (AttributeError, TypeError):
+        # 只读/冻结的记录（比如 frozen dataclass）挂不上去：不能因此让
+        # 一次已经成功的解释变成「内部错误」。记录本身仍在 outcome.record 里。
+        return
 
 
 @dataclass
@@ -213,10 +221,12 @@ class ExplainService:
         self.system = system
 
     def settings_state(self) -> tuple[str, str]:
-        """给设置页用的三种状态：未配置 / 可回答 / 只能一次全文。
+        """给设置页用的两种状态：未配置 / 可回答。
 
         缺地址、缺密钥、缺模型都算「未配置」——只有前两项齐了却报「可以回答」，
         用户点下去会立刻吃一个 invalid_request，比直接说没配好更难懂。
+        不能流式回答的模型也归到「未配置」：D 只有流式这一条通道（complete() 就是
+        循环读 stream()），这类模型点了也没有结果，不如当场说清楚。
         """
         try:
             self.client.resolve()
@@ -227,7 +237,15 @@ class ExplainService:
             return "not_configured", "还没有选择模型，请在设置里填写。"
         caps = capabilities_for(self.client.profile, model)
         if not caps.supports("stream"):
-            return "one_shot", "该服务不支持流式回答，回答会一次性出现。"
+            if caps.of("stream") is Capability.UNKNOWN:
+                return (
+                    "not_configured",
+                    "还没有验证过这个模型能不能流式回答，请换一个已经验证过的模型。",
+                )
+            return (
+                "not_configured",
+                "这个模型不支持流式回答，没法用它解释结果，请换一个模型。",
+            )
         return "ready", "可以回答。"
 
     def build_request(

@@ -54,11 +54,12 @@ def build_payload(
     stream: bool = True,
     extra: Mapping[str, object] | None = None,
 ) -> dict[str, Any]:
-    caps = capabilities_for(profile, request.model or profile.default_model)
+    model = (request.model or profile.default_model).strip()
+    caps = capabilities_for(profile, model)
     # Anthropic 必填 max_tokens；默认值只从档案里取，不在这里写死数字。
     max_tokens = request.max_tokens or int(profile.defaults["max_tokens"])
     payload: dict[str, Any] = {
-        "model": request.model or profile.default_model,
+        "model": model,
         "max_tokens": max_tokens,
         "messages": [{"role": m.role, "content": _content_of(m)} for m in request.messages],
         "stream": stream,
@@ -111,6 +112,9 @@ def parse_stream(lines: Iterable[str]) -> Iterator[LLMChunk]:
             data = json.loads(raw)
         except json.JSONDecodeError as exc:
             raise LLMError(LLMErrorCode.PROTOCOL, f"bad SSE payload: {raw[:200]}") from exc
+        # 事件数据必须是对象：null/数组都是对面不按协议发，别在半路 AttributeError。
+        if not isinstance(data, Mapping):
+            raise LLMError(LLMErrorCode.PROTOCOL, f"unexpected SSE payload: {raw[:200]}")
 
         if event == "content_block_start":
             block = data.get("content_block") or {}

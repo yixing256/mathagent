@@ -67,7 +67,8 @@ def build_payload(
     stream: bool = True,
     extra: Mapping[str, object] | None = None,
 ) -> dict[str, Any]:
-    caps = capabilities_for(profile, request.model or profile.default_model)
+    model = (request.model or profile.default_model).strip()
+    caps = capabilities_for(profile, model)
     messages: list[dict[str, Any]] = []
     if request.system:
         messages.append({"role": "system", "content": request.system})
@@ -75,7 +76,7 @@ def build_payload(
         messages.append({"role": message.role, "content": _content_of(message)})
 
     payload: dict[str, Any] = {
-        "model": request.model or profile.default_model,
+        "model": model,
         "messages": messages,
         "stream": stream,
     }
@@ -113,6 +114,13 @@ def parse_line(line: str) -> list[LLMChunk]:
     except json.JSONDecodeError as exc:
         raise LLMError(LLMErrorCode.PROTOCOL, f"bad SSE payload: {raw[:200]}") from exc
 
+    # 外部输入只信形状：网关发 `null` 当心跳就跳过，
+    # 发数组/字符串/数字说明对面根本不是这个协议，直接报错。
+    if event is None:
+        return []
+    if not isinstance(event, Mapping):
+        raise LLMError(LLMErrorCode.PROTOCOL, f"unexpected SSE payload: {raw[:200]}")
+
     error = event.get("error")
     if error is not None:
         # 有些网关会发 `"error": null` 当心跳：那不是错误帧，别把它当字典用。
@@ -122,7 +130,7 @@ def parse_line(line: str) -> list[LLMChunk]:
 
     chunks: list[LLMChunk] = []
     usage = event.get("usage")
-    if usage:
+    if isinstance(usage, Mapping) and usage:
         chunks.append(
             LLMChunk(
                 ChunkKind.USAGE,
@@ -130,13 +138,23 @@ def parse_line(line: str) -> list[LLMChunk]:
             )
         )
 
-    for choice in event.get("choices") or []:
-        delta = choice.get("delta") or {}
+    choices = event.get("choices")
+    if not isinstance(choices, list):
+        choices = []
+    for choice in choices:
+        if not isinstance(choice, Mapping):
+            continue
+        delta = choice.get("delta")
+        if not isinstance(delta, Mapping):
+            delta = {}
         text = delta.get("content")
-        if text:
+        if isinstance(text, str) and text:
             chunks.append(LLMChunk(ChunkKind.TEXT_DELTA, text=text))
-        for call in delta.get("tool_calls") or []:
-            chunks.append(LLMChunk(ChunkKind.TOOL_DELTA, tool_call=call))
+        calls = delta.get("tool_calls")
+        if isinstance(calls, list):
+            for call in calls:
+                if isinstance(call, Mapping):
+                    chunks.append(LLMChunk(ChunkKind.TOOL_DELTA, tool_call=call))
         reason = choice.get("finish_reason")
         if reason:
             chunks.append(

@@ -21,6 +21,10 @@ from .transport import MAX_RETRIES, STREAM_IDLE_TIMEOUT, Transport, retry_delay
 # 一条流最多允许跑多久（秒）。空闲超时防"卡住不动"，这一条防"慢慢磨"。
 TOTAL_STREAM_BUDGET = 600.0
 
+# 单次回答里工具调用的上限。服务端给的 index 是外部输入，
+# 一个几亿的 index 会把下面的补位循环变成内存炸弹。
+MAX_TOOL_CALLS = 64
+
 
 def _positive_float(raw: str | None, default: float) -> float:
     """环境变量转正数；写错就当没写，不让一个手滑的配置把功能关死。"""
@@ -234,7 +238,9 @@ def _merge_tool_call(acc: list[dict[str, Any]], delta: Mapping[str, Any]) -> lis
     两种形状都要认：Anthropic 把 name/arguments 放在顶层，OpenAI 放在 function 里。
     """
     index = delta.get("index")
-    if not isinstance(index, int):
+    # 负数的 index 会写到已有调用的末尾（悄悄改坏上一条），过大的 index 会
+    # 让补位循环吃掉几个 G 内存；这两种都当成"不认识"原样附加。
+    if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < MAX_TOOL_CALLS:
         return [*acc, dict(delta)]
     while len(acc) <= index:
         acc.append({"index": len(acc), "name": "", "arguments": ""})
@@ -337,6 +343,12 @@ def open_client(
     profile: ProviderProfile,
     env: Mapping[str, str] | None = None,
     transport: Transport | None = None,
+    store: SecretStore | None = None,
 ) -> LLMClient:
     """便捷构造；env 默认 = 进程环境 + 本机 `.env`（环境变量优先）。"""
-    return LLMClient(profile, transport or Transport(), env if env is not None else default_env())
+    return LLMClient(
+        profile,
+        transport or Transport(),
+        env if env is not None else default_env(),
+        store=store,
+    )
