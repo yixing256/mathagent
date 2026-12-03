@@ -265,7 +265,7 @@ def load_env_file(path: Path | str | None = None) -> dict[str, str]:
     target = Path(path) if path is not None else Path(".env")
     values: dict[str, str] = {}
     try:
-        text = target.read_text(encoding="utf-8")
+        text = target.read_text(encoding="utf-8-sig")  # 记事本存 UTF-8 会带 BOM
     except (OSError, UnicodeDecodeError):
         return values
     for raw in text.splitlines():

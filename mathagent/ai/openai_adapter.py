@@ -113,8 +113,12 @@ def parse_line(line: str) -> list[LLMChunk]:
     except json.JSONDecodeError as exc:
         raise LLMError(LLMErrorCode.PROTOCOL, f"bad SSE payload: {raw[:200]}") from exc
 
-    if "error" in event:
-        raise _error_of(event["error"])
+    error = event.get("error")
+    if error is not None:
+        # 有些网关会发 `"error": null` 当心跳：那不是错误帧，别把它当字典用。
+        if isinstance(error, Mapping):
+            raise _error_of(error)
+        raise LLMError(LLMErrorCode.PROTOCOL, f"bad error frame: {str(error)[:200]}")
 
     chunks: list[LLMChunk] = []
     usage = event.get("usage")

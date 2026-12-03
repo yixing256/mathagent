@@ -6,6 +6,7 @@ D 的业务边界：拼一句中文摘要、带上 run_id、消费流、落一�
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -74,8 +75,9 @@ def _objective_value(run: RunView | Mapping[str, Any]) -> tuple[Any, str]:
     if value is None:
         raw = _field(run, "objective")
         value = None if isinstance(raw, str) else raw
-    unit = _field(run, "objective_unit", "") or ""
-    return value, str(unit)
+    # 单位只认字符串：数字/None 混进来会拼成「目标值为 105。」
+    unit = _field(run, "objective_unit", "")
+    return value, unit.strip() if isinstance(unit, str) else ""
 
 
 def _field(run: RunView | Mapping[str, Any], name: str, default: Any = None) -> Any:
@@ -87,15 +89,19 @@ def _field(run: RunView | Mapping[str, Any], name: str, default: Any = None) -> 
 
 def _unit(item: Mapping[str, Any]) -> str:
     unit = item.get("unit", "")
-    return f" {unit}" if unit else ""
+    return f" {unit}" if isinstance(unit, str) and unit.strip() else ""
 
 
 def _num(value: Any) -> str:
-    """2.0 打成 2：给人看的摘要里不要多余的小数点。"""
+    """2.0 打成 2；缺值、NaN、无穷都说人话——这些词原样进摘要，模型会照着念。"""
+    if value is None:
+        return "（没有数值）"
     if isinstance(value, bool):
         return str(int(value))
-    if isinstance(value, float) and value.is_integer():
+    if isinstance(value, float) and value.is_integer() and abs(value) < 1e16:
         return str(int(value))
+    if isinstance(value, float) and not math.isfinite(value):
+        return "（没有数值）"
     return str(value)
 
 
@@ -113,6 +119,22 @@ def _variables_of(run: RunView | Mapping[str, Any]) -> list[Mapping[str, Any]]:
             for name, value in values.items()
         ]
     return []
+
+
+def _name(item: Mapping[str, Any]) -> str:
+    """变量名缺失时给个中性称呼，不要在摘要里出现「?」。"""
+    name = item.get("name")
+    return name if isinstance(name, str) and name.strip() else "某个变量"
+
+
+def _constraint_line(item: Mapping[str, Any]) -> str:
+    """约束那一行也不许漏出「?」和「None」——摘要里的每个词模型都会照着念。"""
+    text = item.get("text")
+    text = text.strip() if isinstance(text, str) and text.strip() else "某个约束"
+    slack = item.get("slack")
+    if slack is None:
+        return f"{text}（剩余量没有给出）"
+    return f"{text}（剩余 {_num(slack)}）"
 
 
 def _listing(items: list[str], limit: int) -> str:
@@ -137,30 +159,39 @@ def summary_line(run: RunView | Mapping[str, Any]) -> str:
             user_message="这条结果的数据不完整，无法解释",
         )
     status = str(_field(run, "status"))
-    pieces = [f"这次计算的目标是{_goal_text(run)}，{STATUS_TEXT.get(status, status)}。"]
+    outcome_text = STATUS_TEXT.get(status) or f"求解状态是 {status}（这个状态 D 还不认识）"
+    pieces = [f"这次计算的目标是{_goal_text(run)}，{outcome_text}。"]
     variables = _variables_of(run)
     if variables:
-        items = [f"{v.get('name', '?')} {_num(v.get('value', '?'))}{_unit(v)}" for v in variables]
+        items = [f"{_name(v)} {_num(v.get('value'))}{_unit(v)}" for v in variables]
         if items:
             pieces.append("各项取值为：" + _listing(items, 8) + "。")
     value, unit = _objective_value(run)
     if value is not None:
         pieces.append(f"目标值为 {_num(value)}{unit}。")
     constraints = _field(run, "constraints") or []
-    limits = [
-        f"{c.get('text', '?')}（剩余 {_num(c.get('slack', '?'))}）"
-        for c in constraints
-        if isinstance(c, Mapping)
-    ]
+    limits = [_constraint_line(c) for c in constraints if isinstance(c, Mapping)]
     if limits:
         pieces.append("约束情况：" + _listing(limits, 6) + "。")
     return "".join(pieces)
 
 
 def _append_record(run: RunView | MutableMapping[str, Any], record: dict[str, Any]) -> None:
+    """往结果记录上挂一条解释；`explanations` 不是列表（null、字符串、旧数据）也不能崩。
+
+    A 把工程存成 JSON 再读回来时，`explanations` 可能是 `null`；这里就地改成列表，
+    否则一次正常解释会以 AttributeError 收场，界面看到的是「内部错误」。
+    """
     if isinstance(run, MutableMapping):
-        run.setdefault("explanations", []).append(record)
+        existing = run.get("explanations")
+        if not isinstance(existing, list):
+            existing = []
+            run["explanations"] = existing
+        existing.append(record)
         return
+    existing = getattr(run, "explanations", None)
+    if not isinstance(existing, list):
+        run.explanations = []
     run.explanations.append(record)
 
 
