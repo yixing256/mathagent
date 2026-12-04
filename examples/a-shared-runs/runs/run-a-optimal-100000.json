@@ -1,0 +1,198 @@
+{
+  "schema_version": 1,
+  "kind": "mathagent.run_record",
+  "run_id": "run-a-optimal-100000",
+  "task_id": "task-a-optimal-100000",
+  "status": "succeeded",
+  "created_at": "2026-12-04T04:25:02.286543Z",
+  "problem": {
+    "schema_version": 1,
+    "kind": "linear_problem",
+    "variables": [
+      {
+        "id": "甲",
+        "unit": "批",
+        "lower": 0,
+        "upper": null
+      },
+      {
+        "id": "乙",
+        "unit": "批",
+        "lower": 0,
+        "upper": null
+      }
+    ],
+    "objective": {
+      "shape": [
+        2
+      ],
+      "data": [
+        3.0,
+        2.0
+      ]
+    },
+    "matrix": {
+      "storage": "dense",
+      "shape": [
+        3,
+        2
+      ],
+      "data": [
+        [
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0
+        ],
+        [
+          1.0,
+          1.0
+        ]
+      ]
+    },
+    "constraints": [
+      {
+        "id": "甲上限",
+        "sense": "<=",
+        "unit": "批"
+      },
+      {
+        "id": "乙上限",
+        "sense": "<=",
+        "unit": "批"
+      },
+      {
+        "id": "机时",
+        "sense": "<=",
+        "unit": "小时"
+      }
+    ],
+    "rhs": {
+      "shape": [
+        3
+      ],
+      "data": [
+        2.0,
+        3.0,
+        4.0
+      ]
+    },
+    "direction": "max",
+    "constant": 0.0,
+    "objective_unit": "万元"
+  },
+  "solution": {
+    "schema_version": 1,
+    "kind": "linear_solution",
+    "solve_status": "optimal",
+    "metrics": {
+      "compile_seconds": 0.0008,
+      "solve_seconds": 0.0012,
+      "verify_seconds": 0.0003,
+      "iterations": 2,
+      "backend_version": null,
+      "method": "highs-ds",
+      "raw_status": 0,
+      "raw_message": "optimal"
+    },
+    "values": {
+      "甲": 2.0,
+      "乙": 2.0
+    },
+    "objective": 10.0,
+    "objective_unit": "万元",
+    "diagnostics": [
+      {
+        "entity_id": "甲上限",
+        "kind": "constraint",
+        "unit": "批",
+        "actual": 2.0,
+        "limit": 2.0,
+        "slack": 0.0,
+        "residual": null,
+        "violation": 0.0,
+        "tolerance": 1e-07
+      },
+      {
+        "entity_id": "乙上限",
+        "kind": "constraint",
+        "unit": "批",
+        "actual": 2.0,
+        "limit": 3.0,
+        "slack": 1.0,
+        "residual": null,
+        "violation": 0.0,
+        "tolerance": 1e-07
+      },
+      {
+        "entity_id": "机时",
+        "kind": "constraint",
+        "unit": "小时",
+        "actual": 4.0,
+        "limit": 4.0,
+        "slack": 0.0,
+        "residual": null,
+        "violation": 0.0,
+        "tolerance": 1e-07
+      },
+      {
+        "entity_id": "甲",
+        "kind": "lower_bound",
+        "unit": "批",
+        "actual": 2.0,
+        "limit": 0.0,
+        "slack": 2.0,
+        "residual": null,
+        "violation": 0.0,
+        "tolerance": 1e-07
+      },
+      {
+        "entity_id": "乙",
+        "kind": "lower_bound",
+        "unit": "批",
+        "actual": 2.0,
+        "limit": 0.0,
+        "slack": 2.0,
+        "residual": null,
+        "violation": 0.0,
+        "tolerance": 1e-07
+      }
+    ],
+    "issues": [],
+    "max_violation": 0.0
+  },
+  "options": {
+    "schema_version": 1,
+    "kind": "solve_options",
+    "time_limit_seconds": 30.0
+  },
+  "input_snapshot": {
+    "source_name": "车间生产.csv",
+    "columns": [
+      "产品",
+      "每批利润",
+      "每批机时",
+      "最多能卖几批"
+    ],
+    "rows": [
+      [
+        "甲",
+        3.0,
+        1.0,
+        2.0
+      ],
+      [
+        "乙",
+        2.0,
+        1.0,
+        3.0
+      ]
+    ],
+    "time_hours": 4.0,
+    "note": "允许按半批生产；目标单位为万元。"
+  },
+  "error": null,
+  "explanations": []
+}
