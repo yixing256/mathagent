@@ -1,0 +1,75 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mathagent"
+dynamic = ["version"]
+description = "A Windows desktop workbench for mathematical modelling and optimization"
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "PySide6>=6.7,<6.8",
+    "numpy>=1.26,<2.1",
+    "scipy>=1.11,<1.15",
+    "scikit-learn>=1.4,<1.6",
+    "httpx>=0.27,<0.29",
+    "keyring>=25,<26",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8,<9",
+    "pytest-cov>=5,<7",
+    "pytest-qt>=4.4,<5",
+    "ruff>=0.5,<0.8",
+    "mypy>=1.10,<1.14",
+    "pyinstaller>=6.6,<6.12",
+    "pre-commit>=3.7,<5",
+    "detect-secrets>=1.5,<2",
+]
+
+[tool.setuptools.dynamic]
+version = {attr = "mathagent.__version__.__version__"}
+
+[tool.setuptools.packages.find]
+include = ["mathagent*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["mathagent", "tests", "tools"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+# 中文里用全角标点是正常排版，RUF001/2/3 在这个项目里是噪声
+"**" = ["RUF001", "RUF002", "RUF003"]
+"tests/**" = ["S101"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["mathagent"]
+warn_unreachable = true
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["mathagent"]
+branch = true
+omit = ["*/__main__.py"]
+
+[tool.coverage.report]
+show_missing = true
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+]

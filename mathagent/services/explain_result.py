@@ -1,0 +1,308 @@
+"""services/explain_result.py — 把「选中的那次计算」变成请求，再把回答按 run_id 放回去。
+
+D 的业务边界：拼一句中文摘要、带上 run_id、消费流、落一条记录。
+不读表、不算数、不碰界面控件。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, MutableMapping
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from ..ai.client import LLMClient
+from ..ai.contracts import ChunkKind, FinishReason, LLMRequest, Message, Usage
+from ..ai.errors import LLMError, LLMErrorCode
+
+DEFAULT_SYSTEM = (
+    "你是数学建模助手的解释员。只根据用户给出的计算结果，用中文解释这个结果，"
+    "不要重新计算，不要编造没有给出的数字。"
+)
+
+
+class RunView(Protocol):
+    """A 的结果记录。D 只读这几样；实现成 dict 或对象都可以。"""
+
+    run_id: str
+    explanations: list[dict[str, Any]]
+
+
+# E 的 SolveStatus 有六个词（mathagent/core/lp_types.py）；前四个是早期契约里的说法。
+STATUS_TEXT = {
+    "optimal": "求得最优解",
+    "infeasible": "无可行解",
+    "unbounded": "目标无界",
+    "limit_reached": "在时间上限内没解完",
+    "numerical_failure": "数值上算不下去",
+    "invalid_input": "题目数据有问题",
+    "error": "求解出错",
+}
+
+_REQUIRED_FIELDS = ("run_id", "status")
+
+_GOAL_FIELDS = ("objective_text", "goal", "objective")
+
+
+def _has_goal(run: RunView | Mapping[str, Any]) -> bool:
+    """目标描述三选一：objective_text / goal / 字符串型 objective（数字型是目标值，不算）。"""
+    for name in _GOAL_FIELDS:
+        text = _field(run, name)
+        if isinstance(text, str) and text.strip():
+            return True
+    return False
+
+
+def _goal_text(run: RunView | Mapping[str, Any]) -> str:
+    """`objective` 在两种数据里含义不同：契约里是目标那句话，E 的 Solution 里是目标值。"""
+    for name in ("objective_text", "goal"):
+        text = _field(run, name)
+        if isinstance(text, str) and text:
+            return text
+    value = _field(run, "objective")
+    return value if isinstance(value, str) and value else "把这道题算清楚"
+
+
+def _objective_value(run: RunView | Mapping[str, Any]) -> tuple[Any, str]:
+    """目标值可能叫 objective_value（契约），也可能就是 objective（E 的 Solution）。"""
+    value = _field(run, "objective_value")
+    if value is None:
+        raw = _field(run, "objective")
+        value = None if isinstance(raw, str) else raw
+    unit = _field(run, "objective_unit", "") or ""
+    return value, str(unit)
+
+
+def _field(run: RunView | Mapping[str, Any], name: str, default: Any = None) -> Any:
+    """B 传 dict 也行，A 传记录对象也行。"""
+    if isinstance(run, Mapping):
+        return run.get(name, default)
+    return getattr(run, name, default)
+
+
+def _unit(item: Mapping[str, Any]) -> str:
+    unit = item.get("unit", "")
+    return f" {unit}" if unit else ""
+
+
+def _num(value: Any) -> str:
+    """2.0 打成 2：给人看的摘要里不要多余的小数点。"""
+    if isinstance(value, bool):
+        return str(int(value))
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def _variables_of(run: RunView | Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """E 的 Solution 给的是 values 字典（变量名 -> 数值），B 传的是列表，两种都收。"""
+    variables = _field(run, "variables")
+    if variables:
+        return [v for v in variables if isinstance(v, Mapping)]
+    values = _field(run, "values")
+    if isinstance(values, Mapping):
+        units = _field(run, "units")
+        units = units if isinstance(units, Mapping) else {}
+        return [
+            {"name": name, "value": value, "unit": units.get(name, "")}
+            for name, value in values.items()
+        ]
+    return []
+
+
+def _listing(items: list[str], limit: int) -> str:
+    """列表太长就只说前几项，剩下的用一句「等 N 项」带过——摘要不是台账。"""
+    if len(items) <= limit:
+        return "、".join(items)
+    return "、".join(items[:limit]) + f" 等 {len(items)} 项"
+
+
+def summary_line(run: RunView | Mapping[str, Any]) -> str:
+    """把一次计算结果压成一句中文摘要，发给模型。
+
+    数据不全时抛 INVALID_REQUEST，由调用方转成界面能显示的一句话。
+    """
+    missing = [name for name in _REQUIRED_FIELDS if not _field(run, name)]
+    if not _has_goal(run):
+        missing.append("objective_text")
+    if missing:
+        raise LLMError(
+            LLMErrorCode.INVALID_REQUEST,
+            f"missing run fields: {', '.join(missing)}",
+            user_message="这条结果的数据不完整，无法解释",
+        )
+    status = str(_field(run, "status"))
+    pieces = [f"这次计算的目标是{_goal_text(run)}，{STATUS_TEXT.get(status, status)}。"]
+    variables = _variables_of(run)
+    if variables:
+        items = [f"{v.get('name', '?')} {_num(v.get('value', '?'))}{_unit(v)}" for v in variables]
+        if items:
+            pieces.append("各项取值为：" + _listing(items, 8) + "。")
+    value, unit = _objective_value(run)
+    if value is not None:
+        pieces.append(f"目标值为 {_num(value)}{unit}。")
+    constraints = _field(run, "constraints") or []
+    limits = [
+        f"{c.get('text', '?')}（剩余 {_num(c.get('slack', '?'))}）"
+        for c in constraints
+        if isinstance(c, Mapping)
+    ]
+    if limits:
+        pieces.append("约束情况：" + _listing(limits, 6) + "。")
+    return "".join(pieces)
+
+
+def _append_record(run: RunView | MutableMapping[str, Any], record: dict[str, Any]) -> None:
+    if isinstance(run, MutableMapping):
+        run.setdefault("explanations", []).append(record)
+        return
+    run.explanations.append(record)
+
+
+@dataclass
+class ExplainOutcome:
+    status: str  # ok | interrupted | cancelled | error
+    text: str = ""
+    user_message: str = ""
+    code: str = ""
+    usage: dict[str, Any] = field(default_factory=dict)
+    record: dict[str, Any] | None = None
+    # 服务说了「X 秒后再试」时带上，界面可以显示倒计时，而不是干说「请稍后」。
+    retry_after: float | None = None
+
+
+class ExplainService:
+    def __init__(self, client: LLMClient, system: str = DEFAULT_SYSTEM):
+        self.client = client
+        self.system = system
+
+    def settings_state(self) -> tuple[str, str]:
+        """给设置页用的三种状态：未配置 / 可回答 / 只能一次全文。"""
+        try:
+            self.client.resolve()
+        except LLMError as exc:
+            return "not_configured", exc.user_message
+        if not self.client.profile.capabilities.supports("stream"):
+            return "one_shot", "该服务不支持流式回答，回答会一次性出现。"
+        return "ready", "可以回答。"
+
+    def build_request(
+        self,
+        run: RunView | Mapping[str, Any],
+        prompt_version: str = "v1",
+        max_tokens: int | None = 600,
+        temperature: float | None = 0.2,
+    ) -> LLMRequest:
+        sent_text = summary_line(run)
+        if not sent_text.strip():
+            raise LLMError(
+                LLMErrorCode.INVALID_REQUEST,
+                "empty summary",
+                user_message="这次计算结果没有可解释的内容。",
+            )
+        return LLMRequest(
+            messages=(Message(role="user", text=sent_text),),
+            system=self.system,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            model=self.client.profile.default_model,
+            stream=True,
+            metadata={"run_id": str(_field(run, "run_id", "")), "prompt_version": prompt_version},
+        )
+
+    def explain(
+        self,
+        run: RunView | MutableMapping[str, Any],
+        request: LLMRequest | None = None,
+        should_stop: Callable[[], bool] | None = None,
+        on_delta: Callable[[str], None] | None = None,
+    ) -> ExplainOutcome:
+        try:
+            req = request or self.build_request(run)
+        except LLMError as exc:
+            # 连请求都拼不出来（比如结果是空的）：给界面一个可显示的结论，不留记录。
+            return ExplainOutcome("error", "", exc.user_message, exc.code.value, {}, None, None)
+        parts: list[str] = []
+        usage = Usage()
+        finish: FinishReason | None = None
+        try:
+            for chunk in self.client.stream(req, should_stop):
+                if chunk.kind is ChunkKind.TEXT_DELTA:
+                    parts.append(chunk.text)
+                    if on_delta is not None:
+                        on_delta(chunk.text)
+                elif chunk.kind is ChunkKind.USAGE and chunk.usage is not None:
+                    usage = usage.merged(chunk.usage)
+                elif chunk.kind is ChunkKind.DONE and chunk.finish_reason is not None:
+                    finish = chunk.finish_reason
+        except LLMError as exc:
+            text = "".join(parts)
+            status = (
+                "cancelled"
+                if exc.code is LLMErrorCode.CANCELED
+                else ("interrupted" if text else "error")
+            )
+            outcome = ExplainOutcome(
+                status,
+                text,
+                exc.user_message,
+                exc.code.value,
+                _usage_dict(usage),
+                None,
+                exc.retry_after,
+            )
+            return self._persist(run, req, outcome)
+
+        text = "".join(parts)
+        if text:
+            outcome = ExplainOutcome("ok", text, "", "", _usage_dict(usage))
+        else:
+            # 空正文有它自己的原因，分开说话才有用：推理模型的思考过程也算在
+            # max_tokens 里，预算给小了就会出现「一个字没吐、token 已经用完」。
+            message, code = _empty_answer_hint(finish)
+            outcome = ExplainOutcome("error", "", message, code, _usage_dict(usage))
+        return self._persist(run, req, outcome)
+
+    def _persist(
+        self, run: RunView | MutableMapping[str, Any], req: LLMRequest, outcome: ExplainOutcome
+    ) -> ExplainOutcome:
+        """失败也留一条记录：出问题的那次同样要能追到 run_id 与发出的话。"""
+        outcome.record = self._record(req, outcome)
+        _append_record(run, outcome.record)
+        return outcome
+
+    def _record(self, req: LLMRequest, outcome: ExplainOutcome) -> dict[str, Any]:
+        return {
+            "run_id": req.run_id,
+            "model": req.model,
+            "endpoint": self.client.profile.name,
+            "prompt_version": str(req.metadata.get("prompt_version", "")),
+            "sent_text": req.messages[0].text if req.messages else "",
+            "status": outcome.status,
+            "text": outcome.text,
+            "error": outcome.user_message,
+            "code": outcome.code,
+            "usage": outcome.usage,
+        }
+
+
+def _usage_dict(usage: Usage) -> dict[str, Any]:
+    if usage.input_tokens is None and usage.output_tokens is None:
+        return {}
+    return {
+        "input": usage.input_tokens,
+        "output": usage.output_tokens,
+        "total": usage.total_tokens,
+    }
+
+
+def _empty_answer_hint(finish: FinishReason | None) -> tuple[str, str]:
+    """正文一个字都没有时，把原因说到点子上。"""
+    if finish is FinishReason.LENGTH:
+        return (
+            "回答被长度上限截断了，正文一个字都没留下——推理模型的思考过程也占用这个额度。"
+            "重试一次，或把回答长度上限调大（比如 600 调到 1200）。",
+            "empty_answer",
+        )
+    if finish is FinishReason.CONTENT_FILTER:
+        return ("服务把这次回答拦下来了（内容过滤），换个问法再试。", "content_filter")
+    return ("服务返回了空回答，重试一次通常就好；连续出现两次请换一个模型试试。", "empty_answer")

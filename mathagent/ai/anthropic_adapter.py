@@ -1,0 +1,155 @@
+"""ai/anthropic_adapter.py — Anthropic 兼容协议。
+
+与 OpenAI 的差别都在这里消化：system 是独立字段、max_tokens 必填、
+stop 叫 stop_sequences、流式是命名事件（content_block_delta 等）。
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable, Iterator, Mapping
+from typing import Any
+
+from .contracts import ChunkKind, FinishReason, LLMChunk, LLMRequest, Message, Usage
+from .errors import LLMError, LLMErrorCode
+from .profiles import ProviderProfile
+
+_STOP_REASON = {
+    "end_turn": FinishReason.STOP,
+    "stop_sequence": FinishReason.STOP,
+    "max_tokens": FinishReason.LENGTH,
+    "tool_use": FinishReason.TOOL_CALLS,
+    "refusal": FinishReason.CONTENT_FILTER,
+}
+
+
+def _content_of(message: Message) -> list[dict[str, Any]]:
+    blocks: list[dict[str, Any]] = []
+    if message.text:
+        blocks.append({"type": "text", "text": message.text})
+    for att in message.attachments:
+        # Anthropic 的 image source 只接受 base64；URL 形式发过去必被 400。
+        if not att.data_url:
+            raise LLMError(
+                LLMErrorCode.INVALID_REQUEST,
+                "anthropic image attachment requires data_url",
+                user_message="这个服务只接受内嵌图片，请重新选择图片。",
+            )
+        blocks.append(
+            {
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": att.mime,
+                    "data": att.data_url,
+                },
+            }
+        )
+    return blocks
+
+
+def build_payload(
+    request: LLMRequest,
+    profile: ProviderProfile,
+    stream: bool = True,
+    extra: Mapping[str, object] | None = None,
+) -> dict[str, Any]:
+    caps = profile.capabilities
+    # Anthropic 必填 max_tokens；默认值只从档案里取，不在这里写死数字。
+    max_tokens = request.max_tokens or int(profile.defaults["max_tokens"])
+    payload: dict[str, Any] = {
+        "model": request.model or profile.default_model,
+        "max_tokens": max_tokens,
+        "messages": [{"role": m.role, "content": _content_of(m)} for m in request.messages],
+        "stream": stream,
+    }
+    if request.system:
+        payload["system"] = request.system
+    if request.temperature is not None:
+        payload["temperature"] = request.temperature
+    if request.stop and caps.supports("stop"):
+        payload["stop_sequences"] = list(request.stop)
+    if extra:
+        payload.update(dict(extra))
+    return payload
+
+
+def _error_of(kind: str, error: Mapping[str, Any]) -> LLMError:
+    text = json.dumps(error, ensure_ascii=False)[:500]
+    if kind in ("authentication_error", "permission_error"):
+        return LLMError(LLMErrorCode.AUTH, text)
+    if kind == "rate_limit_error":
+        return LLMError(LLMErrorCode.RATE_LIMIT, text)
+    if kind == "invalid_request_error":
+        if "too long" in text or "max_tokens" in text:
+            return LLMError(LLMErrorCode.CONTEXT_LENGTH, text)
+        return LLMError(LLMErrorCode.INVALID_REQUEST, text)
+    if kind in ("overloaded_error", "api_error"):
+        # 服务过载属于临时故障：给 client 的重试逻辑一次机会，别直接判死
+        return LLMError(LLMErrorCode.UNKNOWN, text, retry=True)
+    return LLMError(LLMErrorCode.PROTOCOL, text)
+
+
+def parse_stream(lines: Iterable[str]) -> Iterator[LLMChunk]:
+    """命名事件 + data 行成对出现；空行是事件结束。"""
+    event = ""
+    finished = False
+    for line in lines:
+        line = line.rstrip("\r")
+        if not line.strip():
+            event = ""
+            continue
+        if line.startswith("event:"):
+            event = line[6:].strip()
+            continue
+        if not line.startswith("data:"):
+            continue
+        raw = line[5:].strip()
+        if not raw:
+            continue
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise LLMError(LLMErrorCode.PROTOCOL, f"bad SSE payload: {raw[:200]}") from exc
+
+        if event == "content_block_start":
+            block = data.get("content_block") or {}
+            if block.get("type") == "tool_use":
+                yield LLMChunk(
+                    ChunkKind.TOOL_DELTA,
+                    tool_call={"index": block.get("index"), "name": block.get("name")},
+                )
+        elif event == "message_start":
+            usage = (data.get("message") or {}).get("usage") or {}
+            yield LLMChunk(
+                ChunkKind.USAGE,
+                usage=Usage.from_raw(usage.get("input_tokens"), usage.get("output_tokens")),
+            )
+        elif event == "content_block_delta":
+            delta = data.get("delta") or {}
+            if delta.get("type") == "text_delta" and delta.get("text"):
+                yield LLMChunk(ChunkKind.TEXT_DELTA, text=delta["text"])
+            elif delta.get("type") == "input_json_delta":
+                yield LLMChunk(
+                    ChunkKind.TOOL_DELTA,
+                    tool_call={
+                        "index": data.get("index"),
+                        "arguments": delta.get("partial_json", ""),
+                    },
+                )
+        elif event == "message_delta":
+            usage = data.get("usage") or {}
+            if usage.get("output_tokens") is not None:
+                yield LLMChunk(ChunkKind.USAGE, usage=Usage.from_raw(None, usage["output_tokens"]))
+            reason = (data.get("delta") or {}).get("stop_reason")
+            if reason and not finished:
+                finished = True
+                yield LLMChunk(
+                    ChunkKind.DONE,
+                    finish_reason=_STOP_REASON.get(reason, FinishReason.ERROR),
+                )
+        elif event == "message_stop" and not finished:
+            finished = True
+            yield LLMChunk(ChunkKind.DONE)
+        elif event == "error":
+            raise _error_of(str((data.get("error") or {}).get("type", "")), data.get("error") or {})

@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "kind": "mathagent.project",
+  "project_id": "project-a-shared-runs",
+  "name": "A 共享运行样例",
+  "created_at": "2026-12-04T04:25:02.282816Z",
+  "updated_at": "2026-12-04T04:25:02.292669Z",
+  "current_run_id": "run-a-optimal-100000",
+  "run_ids": [
+    "run-a-optimal-100000",
+    "run-a-infeasible-negative-hours",
+    "run-a-canceled-before-solve"
+  ]
+}
