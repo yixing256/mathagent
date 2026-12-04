@@ -1,0 +1,8 @@
+{
+  "total_hours": -1.0,
+  "fixed_income": 0.0,
+  "status": "infeasible",
+  "solution": null,
+  "objective_value": null,
+  "hand_note": "总机时-1而产量须≥0，没有任何方案可行（MATLAB 小题 03）。无解时利润不得凭空填0。"
+}

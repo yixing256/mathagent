@@ -1,0 +1,19 @@
+# 00-base §3 必备条目
+.env
+.env/
+*.key
+*.pem
+secrets/
+config.local.ini
+.venv/
+build/
+dist/
+__pycache__/
+
+# 本地产物
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
