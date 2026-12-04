@@ -82,10 +82,10 @@ def test_deltas_are_delivered_as_they_arrive():
     assert "".join(seen).startswith("甲可以再做")
 
 
-def test_cancel_keeps_partial_text_and_marks_cancelled():
+def test_cancel_keeps_partial_text_and_marks_canceled():
     svc = service(read_fixture("openai_stream.sse"))
     outcome = svc.explain(run4(), should_stop=lambda: True)
-    assert outcome.status == "cancelled"
+    assert outcome.status == "canceled"  # 契约三种之一，不是 cancelled
     assert outcome.text == ""
     assert outcome.record is not None
 

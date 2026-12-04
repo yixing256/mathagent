@@ -24,8 +24,15 @@ def _attr(obj: Any, name: str, default: Any = None) -> Any:
 
 
 def _status_text(raw: Any) -> str:
-    """SolveStatus 是枚举，取它的 value；已经是字符串就原样用。"""
-    return str(getattr(raw, "value", raw))
+    """SolveStatus 是枚举，取它的 value；已经是字符串就原样用。
+
+    缺状态时返回空串，交给 summary_line 报「数据不完整」；不要变成 "None"，
+    否则摘要会对用户说「求解状态是 None（这个状态 D 还不认识）」。
+    """
+    if raw is None:
+        return ""
+    text = str(getattr(raw, "value", raw))
+    return "" if text in ("", "None") else text
 
 
 def run_from_solution(
@@ -42,16 +49,21 @@ def run_from_solution(
     里没有目标那句話，只有方向与系数。
     """
     variables = _attr(problem, "variables", ()) or ()
+    # E 的对象按属性名读，存坏的 JSON 里可能是个数字/字符串；迭代它会 TypeError。
+    if not isinstance(variables, list | tuple):
+        variables = ()
     units = {
         str(_attr(variable, "id", "")): str(_attr(variable, "unit", "") or "")
         for variable in variables
     }
     direction = str(_attr(problem, "direction", "") or "")
+    raw_values = _attr(solution, "values", {})
+    values: dict[Any, Any] = dict(raw_values) if isinstance(raw_values, Mapping) else {}
     return {
         "run_id": run_id,
         "objective_text": goal or _GOAL_BY_DIRECTION.get(direction, "把这道题算清楚"),
         "status": _status_text(_attr(solution, "solve_status", "")),
-        "values": dict(_attr(solution, "values", {}) or {}),
+        "values": values,
         "units": {name: unit for name, unit in units.items() if unit},
         "objective_value": _attr(solution, "objective", None),
         "objective_unit": str(_attr(solution, "objective_unit", "") or ""),

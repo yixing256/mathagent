@@ -97,8 +97,14 @@ def main() -> int:
     if state == "not_configured":
         return 2
 
-    run = Run("live-1", args.question)
-    print("问题      :", run.summary_line())
+    # 按契约直接用字典：run_id + status 必填，objective_text 当目标描述。
+    run: dict[str, object] = {
+        "run_id": "live-1",
+        "status": "optimal",
+        "objective_text": args.question,
+        "explanations": [],
+    }
+    print("问题      :", args.question)
     print("回答      : ", end="", flush=True)
 
     started = time.monotonic()
@@ -120,8 +126,10 @@ def main() -> int:
     elapsed = (time.monotonic() - started) * 1000
     ttft = (first_at - started) * 1000 if first_at else -1
     print(f"\n\n状态      : {outcome.status}  首字节 {ttft:.0f} ms  总耗时 {elapsed:.0f} ms")
+    if outcome.status != "ok":
+        print(f"原因      : [{outcome.code}] {outcome.user_message}")
     print(f"用量      : {outcome.usage or '(服务未返回 usage)'}")
-    record = run.explanations[0]
+    record = run["explanations"][0]
     print(
         f"记录      : run_id={record['run_id']} "
         f"endpoint={record['endpoint']} status={record['status']}"

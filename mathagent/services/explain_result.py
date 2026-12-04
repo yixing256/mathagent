@@ -6,13 +6,15 @@ D 的业务边界：拼一句中文摘要、带上 run_id、消费流、落一�
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from ..ai.client import LLMClient
-from ..ai.contracts import ChunkKind, FinishReason, LLMRequest, Message, Usage
+from ..ai.contracts import Capability, ChunkKind, FinishReason, LLMRequest, Message, Usage
 from ..ai.errors import LLMError, LLMErrorCode
+from ..ai.profiles import capabilities_for
 
 DEFAULT_SYSTEM = (
     "你是数学建模助手的解释员。只根据用户给出的计算结果，用中文解释这个结果，"
@@ -52,12 +54,17 @@ def _has_goal(run: RunView | Mapping[str, Any]) -> bool:
     return False
 
 
+def _clean_goal(text: str) -> str:
+    """目标描述会被拼进「…目标是{它}，…」。用户写「让利润尽量大。」时别拼成「。，」。"""
+    return text.strip().rstrip("。；，,;.").strip()
+
+
 def _goal_text(run: RunView | Mapping[str, Any]) -> str:
     """`objective` 在两种数据里含义不同：契约里是目标那句话，E 的 Solution 里是目标值。"""
     for name in ("objective_text", "goal"):
         text = _field(run, name)
-        if isinstance(text, str) and text:
-            return text
+        if isinstance(text, str) and text.strip():
+            return _clean_goal(text)
     value = _field(run, "objective")
     return value if isinstance(value, str) and value else "把这道题算清楚"
 
@@ -68,8 +75,9 @@ def _objective_value(run: RunView | Mapping[str, Any]) -> tuple[Any, str]:
     if value is None:
         raw = _field(run, "objective")
         value = None if isinstance(raw, str) else raw
-    unit = _field(run, "objective_unit", "") or ""
-    return value, str(unit)
+    # 单位只认字符串：数字/None 混进来会拼成「目标值为 105。」
+    unit = _field(run, "objective_unit", "")
+    return value, unit.strip() if isinstance(unit, str) else ""
 
 
 def _field(run: RunView | Mapping[str, Any], name: str, default: Any = None) -> Any:
@@ -81,22 +89,28 @@ def _field(run: RunView | Mapping[str, Any], name: str, default: Any = None) -> 
 
 def _unit(item: Mapping[str, Any]) -> str:
     unit = item.get("unit", "")
-    return f" {unit}" if unit else ""
+    return f" {unit}" if isinstance(unit, str) and unit.strip() else ""
 
 
 def _num(value: Any) -> str:
-    """2.0 打成 2：给人看的摘要里不要多余的小数点。"""
+    """2.0 打成 2；缺值、NaN、无穷都说人话——这些词原样进摘要，模型会照着念。"""
+    if value is None:
+        return "（没有数值）"
     if isinstance(value, bool):
         return str(int(value))
-    if isinstance(value, float) and value.is_integer():
+    if isinstance(value, float) and value.is_integer() and abs(value) < 1e16:
         return str(int(value))
+    if isinstance(value, float) and not math.isfinite(value):
+        return "（没有数值）"
     return str(value)
 
 
 def _variables_of(run: RunView | Mapping[str, Any]) -> list[Mapping[str, Any]]:
     """E 的 Solution 给的是 values 字典（变量名 -> 数值），B 传的是列表，两种都收。"""
     variables = _field(run, "variables")
-    if variables:
+    # 只认列表：存坏的 JSON 里可能是数字/字符串，直接迭代会 TypeError，
+    # 而这类数据不该让整个解释流程崩在界面上。
+    if isinstance(variables, list | tuple) and variables:
         return [v for v in variables if isinstance(v, Mapping)]
     values = _field(run, "values")
     if isinstance(values, Mapping):
@@ -107,6 +121,22 @@ def _variables_of(run: RunView | Mapping[str, Any]) -> list[Mapping[str, Any]]:
             for name, value in values.items()
         ]
     return []
+
+
+def _name(item: Mapping[str, Any]) -> str:
+    """变量名缺失时给个中性称呼，不要在摘要里出现「?」。"""
+    name = item.get("name")
+    return name if isinstance(name, str) and name.strip() else "某个变量"
+
+
+def _constraint_line(item: Mapping[str, Any]) -> str:
+    """约束那一行也不许漏出「?」和「None」——摘要里的每个词模型都会照着念。"""
+    text = item.get("text")
+    text = text.strip() if isinstance(text, str) and text.strip() else "某个约束"
+    slack = item.get("slack")
+    if slack is None:
+        return f"{text}（剩余量没有给出）"
+    return f"{text}（剩余 {_num(slack)}）"
 
 
 def _listing(items: list[str], limit: int) -> str:
@@ -131,36 +161,51 @@ def summary_line(run: RunView | Mapping[str, Any]) -> str:
             user_message="这条结果的数据不完整，无法解释",
         )
     status = str(_field(run, "status"))
-    pieces = [f"这次计算的目标是{_goal_text(run)}，{STATUS_TEXT.get(status, status)}。"]
+    outcome_text = STATUS_TEXT.get(status) or f"求解状态是 {status}（这个状态 D 还不认识）"
+    pieces = [f"这次计算的目标是{_goal_text(run)}，{outcome_text}。"]
     variables = _variables_of(run)
     if variables:
-        items = [f"{v.get('name', '?')} {_num(v.get('value', '?'))}{_unit(v)}" for v in variables]
+        items = [f"{_name(v)} {_num(v.get('value'))}{_unit(v)}" for v in variables]
         if items:
             pieces.append("各项取值为：" + _listing(items, 8) + "。")
     value, unit = _objective_value(run)
     if value is not None:
         pieces.append(f"目标值为 {_num(value)}{unit}。")
-    constraints = _field(run, "constraints") or []
-    limits = [
-        f"{c.get('text', '?')}（剩余 {_num(c.get('slack', '?'))}）"
-        for c in constraints
-        if isinstance(c, Mapping)
-    ]
+    raw_constraints = _field(run, "constraints")
+    constraints = raw_constraints if isinstance(raw_constraints, list | tuple) else []
+    limits = [_constraint_line(c) for c in constraints if isinstance(c, Mapping)]
     if limits:
         pieces.append("约束情况：" + _listing(limits, 6) + "。")
     return "".join(pieces)
 
 
 def _append_record(run: RunView | MutableMapping[str, Any], record: dict[str, Any]) -> None:
+    """往结果记录上挂一条解释；`explanations` 不是列表（null、字符串、旧数据）也不能崩。
+
+    A 把工程存成 JSON 再读回来时，`explanations` 可能是 `null`；这里就地改成列表，
+    否则一次正常解释会以 AttributeError 收场，界面看到的是「内部错误」。
+    """
     if isinstance(run, MutableMapping):
-        run.setdefault("explanations", []).append(record)
+        existing = run.get("explanations")
+        if not isinstance(existing, list):
+            existing = []
+            run["explanations"] = existing
+        existing.append(record)
         return
-    run.explanations.append(record)
+    existing = getattr(run, "explanations", None)
+    try:
+        if not isinstance(existing, list):
+            run.explanations = []
+        run.explanations.append(record)
+    except (AttributeError, TypeError):
+        # 只读/冻结的记录（比如 frozen dataclass）挂不上去：不能因此让
+        # 一次已经成功的解释变成「内部错误」。记录本身仍在 outcome.record 里。
+        return
 
 
 @dataclass
 class ExplainOutcome:
-    status: str  # ok | interrupted | cancelled | error
+    status: str  # 契约只有三种：ok | error | canceled
     text: str = ""
     user_message: str = ""
     code: str = ""
@@ -176,13 +221,31 @@ class ExplainService:
         self.system = system
 
     def settings_state(self) -> tuple[str, str]:
-        """给设置页用的三种状态：未配置 / 可回答 / 只能一次全文。"""
+        """给设置页用的两种状态：未配置 / 可回答。
+
+        缺地址、缺密钥、缺模型都算「未配置」——只有前两项齐了却报「可以回答」，
+        用户点下去会立刻吃一个 invalid_request，比直接说没配好更难懂。
+        不能流式回答的模型也归到「未配置」：D 只有流式这一条通道（complete() 就是
+        循环读 stream()），这类模型点了也没有结果，不如当场说清楚。
+        """
         try:
             self.client.resolve()
         except LLMError as exc:
             return "not_configured", exc.user_message
-        if not self.client.profile.capabilities.supports("stream"):
-            return "one_shot", "该服务不支持流式回答，回答会一次性出现。"
+        model = self.client.profile.default_model.strip()
+        if not model:
+            return "not_configured", "还没有选择模型，请在设置里填写。"
+        caps = capabilities_for(self.client.profile, model)
+        if not caps.supports("stream"):
+            if caps.of("stream") is Capability.UNKNOWN:
+                return (
+                    "not_configured",
+                    "还没有验证过这个模型能不能流式回答，请换一个已经验证过的模型。",
+                )
+            return (
+                "not_configured",
+                "这个模型不支持流式回答，没法用它解释结果，请换一个模型。",
+            )
         return "ready", "可以回答。"
 
     def build_request(
@@ -236,11 +299,9 @@ class ExplainService:
                     finish = chunk.finish_reason
         except LLMError as exc:
             text = "".join(parts)
-            status = (
-                "cancelled"
-                if exc.code is LLMErrorCode.CANCELED
-                else ("interrupted" if text else "error")
-            )
+            # 契约定死三种 status：取消就是 canceled（不是 cancelled），
+            # 收到半句后出错仍然算 error——文字留在 outcome.text 里给界面保留。
+            status = "canceled" if exc.code is LLMErrorCode.CANCELED else "error"
             outcome = ExplainOutcome(
                 status,
                 text,

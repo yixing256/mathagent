@@ -189,3 +189,97 @@ def test_redact_walks_into_lists():
     cleaned = redact_mapping(data)
     assert cleaned["messages"][0]["authorization"] == "****"
     assert "1234567890abcdef" not in cleaned["tags"][0]
+
+
+# ---- 2026-12-03 自查新发现（六条）----
+
+
+def test_clean_eof_without_done_is_an_error_not_a_complete_answer() -> None:
+    """连接被网关正常关掉、却没有 [DONE]/finish_reason：半句话不能算答完。"""
+    from mathagent.ai.client import LLMClient
+    from mathagent.services.explain_result import ExplainService
+
+    from tests.contract.helpers import transport_returning
+    from tests.contract.test_edge_cases import FAKE_ENV, profile_with_model
+
+    body = 'data: {"choices":[{"delta":{"content":"甲可以再做"}}]}\n\n'
+    calls: list[dict] = []
+    transport = transport_returning(body, calls=calls)
+    svc = ExplainService(LLMClient(profile_with_model(), transport, FAKE_ENV))
+    run = {"run_id": "run-1", "status": "optimal", "objective_text": "最大化利润"}
+    outcome = svc.explain(run)
+    assert outcome.status == "error", "断流必须是 error，不能显示成 ok"
+    assert outcome.code == LLMErrorCode.NETWORK.value
+    assert outcome.text == "甲可以再做", "已经收到的文字要保留"
+    assert "还没说完" in outcome.user_message
+    assert len(calls) == 1, "已经吐过正文，不该重试"
+
+
+def test_anthropic_stream_without_message_stop_is_an_error() -> None:
+    lines = [
+        "event: message_start",
+        'data: {"message":{"usage":{"input_tokens":5,"output_tokens":0}}}',
+        "",
+        "event: content_block_delta",
+        'data: {"delta":{"type":"text_delta","text":"半句"}}',
+        "",
+    ]
+    with pytest.raises(LLMError) as info:
+        list(anthropic_stream(lines))
+    assert info.value.code is LLMErrorCode.PROTOCOL
+    assert info.value.retryable is False
+
+
+def test_endpoint_is_not_doubled_when_user_pastes_full_url() -> None:
+    from mathagent.ai.client import _endpoint
+
+    assert _endpoint(OPENAI_COMPATIBLE, "https://api.x.com/v1") == (
+        "https://api.x.com/v1/chat/completions"
+    )
+    assert _endpoint(OPENAI_COMPATIBLE, "https://api.x.com/v1/chat/completions") == (
+        "https://api.x.com/v1/chat/completions"
+    )
+    assert _endpoint(ANTHROPIC_COMPATIBLE, "https://api.y.com/v1/messages") == (
+        "https://api.y.com/v1/messages"
+    )
+
+
+def test_model_prefix_does_not_claim_a_longer_sibling() -> None:
+    from mathagent.ai.profiles import capabilities_for, verified_model
+
+    assert verified_model(OPENAI_COMPATIBLE, "deepseek-flash") == "deepseek-flash"
+    assert verified_model(OPENAI_COMPATIBLE, "deepseek-flash-0901") == "deepseek-flash"
+    assert verified_model(OPENAI_COMPATIBLE, "deepseek-flashlite") is None
+    caps = capabilities_for(OPENAI_COMPATIBLE, "deepseek-flashlite")
+    assert caps is OPENAI_COMPATIBLE.capabilities, "没实测过的兄弟型号要回落保守默认"
+
+
+def test_env_file_accepts_export_prefix_and_inline_comment(tmp_path) -> None:
+    from mathagent.ai.client import load_env_file
+
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "export MATHAGENT_LLM_MODEL_OPENAI_COMPATIBLE=deepseek-flash\n"
+        "MATHAGENT_LLM_API_KEY_OPENAI_COMPATIBLE=sk-abc   # 这是注释\n"
+        'MATHAGENT_LLM_BASE_URL_OPENAI_COMPATIBLE="https://a.invalid"  # 带引号\n',
+        encoding="utf-8",
+    )
+    values = load_env_file(env_file)
+    assert values["MATHAGENT_LLM_MODEL_OPENAI_COMPATIBLE"] == "deepseek-flash"
+    assert values["MATHAGENT_LLM_API_KEY_OPENAI_COMPATIBLE"] == "sk-abc"
+    assert values["MATHAGENT_LLM_BASE_URL_OPENAI_COMPATIBLE"] == "https://a.invalid"
+
+
+def test_cancel_before_send_makes_no_request() -> None:
+    from mathagent.ai.client import LLMClient
+
+    from tests.contract.helpers import transport_returning
+    from tests.contract.test_edge_cases import FAKE_ENV, profile_with_model
+
+    calls: list[dict] = []
+    client = LLMClient(profile_with_model(), transport_returning("", calls=calls), FAKE_ENV)
+    request = LLMRequest(messages=(Message(role="user", text="hi"),))
+    with pytest.raises(LLMError) as info:
+        list(client.stream(request, should_stop=lambda: True))
+    assert info.value.code is LLMErrorCode.CANCELED
+    assert calls == [], "用户已经点了停止，就不该再发请求"

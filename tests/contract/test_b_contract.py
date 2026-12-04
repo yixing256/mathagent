@@ -1,4 +1,4 @@
-"""D ↔ B 的契约冻结点：三态文案、错误文案表、缺字段的宽容处理。
+"""D ↔ B 的契约冻结点：两态文案、错误文案表、缺字段的宽容处理。
 
 这些字符串会被 B 原样显示在界面上，所以一旦改动就是两边一起改。
 见 docs/d-b-contract.md。
@@ -23,11 +23,14 @@ from .helpers import FAKE_ENV, FAKE_KEY, transport_returning
 
 NOT_CONFIGURED_URL = "还没有填写服务地址，请在设置里填写。"
 NOT_CONFIGURED_KEY = "还没有配置密钥，请在设置里填写。"
-ONE_SHOT = "该服务不支持流式回答，回答会一次性出现。"
+NOT_CONFIGURED_STREAM = "这个模型不支持流式回答，没法用它解释结果，请换一个模型。"
+NOT_CONFIRMED_STREAM = "还没有验证过这个模型能不能流式回答，请换一个已经验证过的模型。"
 
 
-def service(env: dict[str, str], profile=OPENAI_COMPATIBLE) -> ExplainService:
-    client = LLMClient(profile, transport_returning(""), env)
+def service(env: dict[str, str], profile=None) -> ExplainService:
+    # 真实档位由设置页填过模型；这里补上，否则 settings_state 会（正确地）说没配好。
+    real = profile or dataclasses.replace(OPENAI_COMPATIBLE, default_model="deepseek-flash")
+    client = LLMClient(real, transport_returning(""), env)
     return ExplainService(client)
 
 
@@ -46,10 +49,35 @@ def test_configured_profile_is_ready() -> None:
     assert service(FAKE_ENV).settings_state() == ("ready", "可以回答。")
 
 
-def test_profile_without_stream_is_one_shot() -> None:
-    caps = Capabilities({**dict(OPENAI_COMPATIBLE.capabilities), "stream": Capability.UNSUPPORTED})
-    profile = dataclasses.replace(OPENAI_COMPATIBLE, capabilities=caps)
-    assert service(FAKE_ENV, profile).settings_state() == ("one_shot", ONE_SHOT)
+def _profile_with_stream(capability: Capability):
+    caps = Capabilities({**dict(OPENAI_COMPATIBLE.capabilities), "stream": capability})
+    return dataclasses.replace(
+        OPENAI_COMPATIBLE,
+        capabilities=caps,
+        default_model="deepseek-flash",
+        model_capabilities={},  # 不让实测表把 stream 改回支持
+    )
+
+
+def test_profile_without_stream_is_not_configured() -> None:
+    """D 只有流式通道；不能流式的模型点了也拿不到结果，不能报「可以回答」。"""
+    profile = _profile_with_stream(Capability.UNSUPPORTED)
+    assert service(FAKE_ENV, profile).settings_state() == ("not_configured", NOT_CONFIGURED_STREAM)
+
+
+def test_profile_with_unverified_stream_is_not_configured() -> None:
+    """没实测过的模型默认保守：既然不能确认能流式，就别让用户点。"""
+    profile = _profile_with_stream(Capability.UNKNOWN)
+    assert service(FAKE_ENV, profile).settings_state() == ("not_configured", NOT_CONFIRMED_STREAM)
+
+
+def test_model_missing_is_not_reported_as_ready() -> None:
+    """只有地址和密钥、没填模型时不能说「可以回答」——点下去立刻就会失败。"""
+    profile = dataclasses.replace(OPENAI_COMPATIBLE, default_model="")
+    assert service(FAKE_ENV, profile).settings_state() == (
+        "not_configured",
+        "还没有选择模型，请在设置里填写。",
+    )
 
 
 @pytest.mark.parametrize(
@@ -108,7 +136,8 @@ def test_key_from_store_reaches_the_ready_state(monkeypatch: pytest.MonkeyPatch)
     from mathagent.ai.secure_store import MemoryStore
 
     env = {"MATHAGENT_LLM_BASE_URL_OPENAI_COMPATIBLE": "https://example.invalid/v1"}
-    client = LLMClient(OPENAI_COMPATIBLE, transport_returning(""), env, store=MemoryStore())
+    profile = dataclasses.replace(OPENAI_COMPATIBLE, default_model="deepseek-flash")
+    client = LLMClient(profile, transport_returning(""), env, store=MemoryStore())
     client.store.set(OPENAI_COMPATIBLE.name, FAKE_KEY)  # type: ignore[union-attr]
     assert ExplainService(client).settings_state() == ("ready", "可以回答。")
 
@@ -116,7 +145,12 @@ def test_key_from_store_reaches_the_ready_state(monkeypatch: pytest.MonkeyPatch)
 def test_doc_and_code_say_the_same_thing() -> None:
     """契约文档里写的文案必须与代码一致，否则 B 照着文档做会看到另一句话。"""
     doc = (Path(__file__).resolve().parents[2] / "docs" / "d-b-contract.md").read_text("utf-8")
-    assert "v1.3（2026-12-02 冻结）" in doc
+    assert "v1.6（2026-12-03 冻结）" in doc
+    assert NOT_CONFIGURED_STREAM in doc
+    assert NOT_CONFIRMED_STREAM in doc
+    assert "## 2 设置页两态" in doc, "设置页那节应写「两态」"
+    assert "build_client" in doc, "公开入口变了，契约里的 import 清单要跟上"
+    assert "| `one_shot`" not in doc, "状态表里不该再有 one_shot 这一行"
     for code in (
         LLMErrorCode.AUTH,
         LLMErrorCode.RATE_LIMIT,
@@ -296,3 +330,10 @@ def test_capability_refusals_speak_chinese() -> None:
 
     assert capability_label("json_mode") == "JSON 输出"
     assert capability_label("something-new") == "something-new"
+
+
+def test_goal_with_trailing_punctuation_does_not_double_up() -> None:
+    """「让利润尽量大。」拼进摘要后不该出现「。，」。"""
+    line = summary_line({"run_id": "r1", "status": "optimal", "objective_text": "让利润尽量大。"})
+    assert "。，" not in line
+    assert line.startswith("这次计算的目标是让利润尽量大，")

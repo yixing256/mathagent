@@ -10,15 +10,11 @@
 
 from __future__ import annotations
 
-import dataclasses
 import os
 import sys
 
-from mathagent.ai.client import LLMClient
-from mathagent.ai.profiles import OPENAI_COMPATIBLE
 from mathagent.ai.secure_store import KeyringStore
-from mathagent.ai.transport import Transport
-from mathagent.services.api import AI_API_VERSION, ExplainService
+from mathagent.services.api import AI_API_VERSION, ExplainService, build_client
 from PySide6.QtCore import QThread, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
@@ -156,9 +152,9 @@ class ReferenceWindow(QMainWindow):
 
     def _service(self) -> ExplainService:
         model = self.model.text().strip()
-        profile = dataclasses.replace(OPENAI_COMPATIBLE, default_model=model)
-        client = LLMClient(profile, Transport(), self._env())
-        return ExplainService(client)
+        # 必须把 store 传进去：用户点「保存密钥」写的是系统凭据管理器，
+        # 不传的话下一次 resolve() 只认环境变量，会一直说「还没有配置密钥」。
+        return ExplainService(build_client("openai", model, self._env(), self._store))
 
     def save_key(self) -> None:
         secret = self.key.text().strip()
@@ -168,7 +164,7 @@ class ReferenceWindow(QMainWindow):
         try:
             self._store.set(PROFILE, secret)
         except Exception as exc:
-            self.state.setText(f"保存失败：{exc}")
+            self.state.setText(f"保存失败：{getattr(exc, 'user_message', exc)}")
             return
         self.key.clear()
         self._refresh_state()

@@ -14,12 +14,16 @@ from typing import Any
 from . import anthropic_adapter, openai_adapter
 from .contracts import ChunkKind, FinishReason, LLMChunk, LLMRequest, LLMResponse, Usage
 from .errors import LLMError, LLMErrorCode, UnsupportedCapability
-from .profiles import ProviderProfile, base_url_from_env
+from .profiles import ProviderProfile, base_url_from_env, capabilities_for
 from .secure_store import SecretStore
 from .transport import MAX_RETRIES, STREAM_IDLE_TIMEOUT, Transport, retry_delay
 
 # 一条流最多允许跑多久（秒）。空闲超时防"卡住不动"，这一条防"慢慢磨"。
 TOTAL_STREAM_BUDGET = 600.0
+
+# 单次回答里工具调用的上限。服务端给的 index 是外部输入，
+# 一个几亿的 index 会把下面的补位循环变成内存炸弹。
+MAX_TOOL_CALLS = 64
 
 
 def _positive_float(raw: str | None, default: float) -> float:
@@ -50,7 +54,12 @@ def _headers(profile: ProviderProfile, api_key: str) -> dict[str, str]:
 
 def _endpoint(profile: ProviderProfile, base_url: str) -> str:
     suffix = "/messages" if profile.protocol == "anthropic" else "/chat/completions"
-    return base_url.rstrip("/") + suffix
+    base = base_url.rstrip("/")
+    # 用户把整个接口地址粘进来（设置页照抄文档时很常见）：不再拼第二遍，
+    # 否则会变成 .../chat/completions/chat/completions，被服务端当成路径写错。
+    if base.endswith(suffix):
+        return base
+    return base + suffix
 
 
 class LLMClient:
@@ -107,7 +116,7 @@ class LLMClient:
                 "empty model",
                 user_message="还没有选择模型，请在设置里填写。",
             )
-        caps = self.profile.capabilities
+        caps = capabilities_for(self.profile, request.model or self.profile.default_model)
         caps.require("stream")
         if any(m.attachments for m in request.messages) and not caps.supports("vision"):
             raise UnsupportedCapability("vision", self.profile.name)
@@ -120,6 +129,9 @@ class LLMClient:
     def stream(
         self, request: LLMRequest, should_stop: Callable[[], bool] | None = None
     ) -> Iterator[LLMChunk]:
+        if should_stop is not None and should_stop():
+            # 用户已经点了停止：连请求都不要发，别白花一次调用。
+            raise LLMError(LLMErrorCode.CANCELED, "stopped before sending the request")
         self._capabilities_for(request)
         base_url, api_key = self.resolve()
         url = _endpoint(self.profile, base_url)
@@ -226,7 +238,9 @@ def _merge_tool_call(acc: list[dict[str, Any]], delta: Mapping[str, Any]) -> lis
     两种形状都要认：Anthropic 把 name/arguments 放在顶层，OpenAI 放在 function 里。
     """
     index = delta.get("index")
-    if not isinstance(index, int):
+    # 负数的 index 会写到已有调用的末尾（悄悄改坏上一条），过大的 index 会
+    # 让补位循环吃掉几个 G 内存；这两种都当成"不认识"原样附加。
+    if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < MAX_TOOL_CALLS:
         return [*acc, dict(delta)]
     while len(acc) <= index:
         acc.append({"index": len(acc), "name": "", "arguments": ""})
@@ -249,11 +263,15 @@ def load_env_file(path: Path | str | None = None) -> dict[str, str]:
 
     读不到文件就当空；格式坏的行直接跳过——这是用户手写的文件，
     不该因为多打了几个空格就整个程序起不来。
+
+    还认两种常见手误：`export KEY=VALUE`（照抄 shell 教程）与行尾注释
+    `KEY=abc  # 说明`。行尾注释只在引号外、且前面有空白时才算注释，
+    免得把密钥里合法的 `#` 吃掉。
     """
     target = Path(path) if path is not None else Path(".env")
     values: dict[str, str] = {}
     try:
-        text = target.read_text(encoding="utf-8")
+        text = target.read_text(encoding="utf-8-sig")  # 记事本存 UTF-8 会带 BOM
     except (OSError, UnicodeDecodeError):
         return values
     for raw in text.splitlines():
@@ -262,10 +280,29 @@ def load_env_file(path: Path | str | None = None) -> dict[str, str]:
             continue
         name, _, value = line.partition("=")
         name = name.strip()
+        if name.lower().startswith("export "):
+            name = name[7:].strip()
         if not name:
             continue
-        values[name] = value.strip().strip('"').strip("'")
+        values[name] = _env_value(value)
     return values
+
+
+def _env_value(raw: str) -> str:
+    """去掉两端空白与引号；引号外的行尾注释也去掉。"""
+    value = raw.strip()
+    if value[:1] in {'"', "'"}:
+        quote = value[0]
+        end = value.find(quote, 1)
+        if end > 0:
+            return value[1:end]
+        return value[1:]
+    for marker in (" #", "\t#"):
+        position = value.find(marker)
+        if position >= 0:
+            value = value[:position]
+            break
+    return value.strip()
 
 
 def env_file_candidates(cwd: Path | str | None = None) -> list[Path]:
@@ -306,6 +343,12 @@ def open_client(
     profile: ProviderProfile,
     env: Mapping[str, str] | None = None,
     transport: Transport | None = None,
+    store: SecretStore | None = None,
 ) -> LLMClient:
     """便捷构造；env 默认 = 进程环境 + 本机 `.env`（环境变量优先）。"""
-    return LLMClient(profile, transport or Transport(), env if env is not None else default_env())
+    return LLMClient(
+        profile,
+        transport or Transport(),
+        env if env is not None else default_env(),
+        store=store,
+    )
