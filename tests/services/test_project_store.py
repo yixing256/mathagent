@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import multiprocessing
 import shutil
+import time
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 from mathagent.core.contracts import TaskState
@@ -19,6 +22,59 @@ from mathagent.services.project_store import (
 )
 
 from .helpers import profit_case
+
+
+def _save_from_process(directory: Path, run_id: str, ready: Barrier) -> None:
+    def slow_replace(source: Path, target: Path) -> None:
+        time.sleep(0.1)
+        source.replace(target)
+
+    store = ProjectStore.open(directory, manifest_replacer=slow_replace)
+    case = profit_case()
+    ready.wait(timeout=30)
+    store.save_run(case.problem, case.solution, task_id=run_id, run_id=run_id)
+    store.append_explanation("baseline", {"run_id": "baseline", "text": run_id})
+
+
+def test_concurrent_processes_preserve_runs_and_explanations(tmp_path: Path) -> None:
+    store = ProjectStore.create(tmp_path, "并发工程")
+    case = profit_case()
+    baseline = store.save_run(case.problem, case.solution, task_id="task-first", run_id="baseline")
+    context = multiprocessing.get_context("spawn")
+    ready = context.Barrier(2)
+    processes = [
+        context.Process(target=_save_from_process, args=(tmp_path, run_id, ready))
+        for run_id in ("run-a", "run-b")
+    ]
+    try:
+        for process in processes:
+            process.start()
+        for process in processes:
+            process.join(timeout=40)
+            assert process.exitcode == 0
+    finally:
+        for process in processes:
+            if process.is_alive():
+                process.terminate()
+                process.join()
+
+    store.set_current_run("run-a")
+    reopened = ProjectStore.open(tmp_path)
+    assert set(reopened.run_ids) == {"baseline", "run-a", "run-b"}
+    assert reopened.load_current_run().run_id == "run-a"
+    record = reopened.load_run("baseline")
+    assert record.problem == baseline.problem
+    assert record.solution == baseline.solution
+    assert sorted(item["text"] for item in record.explanations) == ["run-a", "run-b"]
+
+
+def test_explanation_rejects_other_run_id(tmp_path: Path) -> None:
+    store = ProjectStore.create(tmp_path, "解释关联")
+    case = profit_case()
+    store.save_run(case.problem, case.solution, task_id="task-first", run_id="run-first")
+    with pytest.raises(ValueError, match="run_id"):
+        store.append_explanation("run-first", {"run_id": "run-other", "text": "错误关联"})
+    assert not store.load_run("run-first").explanations
 
 
 def test_two_runs_keep_independent_full_precision_results(tmp_path: Path) -> None:

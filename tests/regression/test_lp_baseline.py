@@ -5,7 +5,6 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-
 from mathagent.solvers import solve
 from mathagent.solvers.lp_compile import compile_problem
 
@@ -42,9 +41,7 @@ def test_reference_case(case_id):
 
 
 def test_production_compile_snapshot_for_model_handoff():
-    snapshot = json.loads(
-        (ROOT / "expected/production_compiled.json").read_text(encoding="utf-8")
-    )
+    snapshot = json.loads((ROOT / "expected/production_compiled.json").read_text(encoding="utf-8"))
     compiled = compile_problem(load_case(snapshot["case"]))
     for key in ("variable_ids", "constraint_ids"):
         assert list(getattr(compiled, key)) == snapshot[key]

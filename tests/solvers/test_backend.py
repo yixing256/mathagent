@@ -6,9 +6,6 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from scipy.optimize import OptimizeResult
-from scipy.sparse import csr_matrix
-
 from mathagent.core.lp_types import (
     Constraint,
     Problem,
@@ -17,6 +14,8 @@ from mathagent.core.lp_types import (
     Variable,
 )
 from mathagent.solvers import lp_backend, solve
+from scipy.optimize import OptimizeResult
+from scipy.sparse import csr_matrix
 
 
 @pytest.fixture
@@ -49,9 +48,7 @@ def test_real_solver_across_worker_serialization(model):
     assert result.metrics.verify_seconds > 0
 
 
-@pytest.mark.parametrize(
-    "seconds", [0, -1, float("nan"), float("inf"), True, "5", 10**400]
-)
+@pytest.mark.parametrize("seconds", [0, -1, float("nan"), float("inf"), True, "5", 10**400])
 def test_bad_limit_is_locatable(model, seconds):
     result = solve(model, SolveOptions(seconds))
     assert result.solve_status is SolveStatus.INVALID_INPUT
@@ -73,17 +70,13 @@ def test_bad_limit_is_locatable(model, seconds):
         (3, True, SolveStatus.NUMERICAL_FAILURE),
     ],
 )
-def test_status_mapping_suppresses_stale_candidates(
-    monkeypatch, model, code, success, expected
-):
+def test_status_mapping_suppresses_stale_candidates(monkeypatch, model, code, success, expected):
     def backend(c, **kwargs):
         np.testing.assert_allclose(c, [-3])
         np.testing.assert_allclose(kwargs["bounds"], [[0, 2]])
         assert kwargs["method"] == "highs-ds"
         assert kwargs["options"]["time_limit"] == pytest.approx(2.5)
-        return OptimizeResult(
-            status=code, success=success, message="raw", nit=-1, x=[2], fun=-6
-        )
+        return OptimizeResult(status=code, success=success, message="raw", nit=-1, x=[2], fun=-6)
 
     monkeypatch.setattr(lp_backend, "linprog", backend)
     result = solve(model, SolveOptions(2.5))
@@ -94,9 +87,7 @@ def test_status_mapping_suppresses_stale_candidates(
     assert result.metrics.raw_message == "raw"
 
 
-def test_invalid_input_skips_backend_and_precheck_knows_zero_iterations(
-    monkeypatch, model
-):
+def test_invalid_input_skips_backend_and_precheck_knows_zero_iterations(monkeypatch, model):
     monkeypatch.setattr(
         lp_backend, "linprog", lambda *a, **kw: pytest.fail("unexpected backend call")
     )
@@ -122,9 +113,7 @@ def test_backend_exception_is_structured(monkeypatch, model):
 
 def test_reports_false_success_from_backend(monkeypatch, model):
     raw = {"status": 0, "success": True, "message": "done", "x": [5.0], "fun": -15.0}
-    monkeypatch.setattr(
-        lp_backend, "linprog", lambda *a, **kw: SimpleNamespace(get=raw.get)
-    )
+    monkeypatch.setattr(lp_backend, "linprog", lambda *a, **kw: SimpleNamespace(get=raw.get))
     result = solve(model)
     assert result.solve_status is SolveStatus.NUMERICAL_FAILURE
     assert result.objective is None
@@ -134,9 +123,7 @@ def test_reports_false_success_from_backend(monkeypatch, model):
 
 
 def test_native_model_error_is_not_a_mathematical_infeasibility(monkeypatch, model):
-    raw = OptimizeResult(
-        status=2, success=False, message="(HiGHS Status 2: Model error)"
-    )
+    raw = OptimizeResult(status=2, success=False, message="(HiGHS Status 2: Model error)")
     monkeypatch.setattr(lp_backend, "linprog", lambda *a, **kw: raw)
     assert solve(model).solve_status is SolveStatus.NUMERICAL_FAILURE
 
@@ -146,9 +133,7 @@ def test_native_model_error_is_not_a_mathematical_infeasibility(monkeypatch, mod
 @pytest.mark.parametrize("coef", [2e15, 1e-10])
 def test_rescale_extreme_constraints_in_original_units(model, factory, sense, coef):
     original = factory([[coef]])
-    p = replace(
-        model, matrix=original, constraints=(Constraint("capacity", sense),), rhs=[coef]
-    )
+    p = replace(model, matrix=original, constraints=(Constraint("capacity", sense),), rhs=[coef])
     result = solve(p)
     assert result.solve_status is SolveStatus.OPTIMAL
     assert result.values["甲"] == pytest.approx(1)
@@ -182,9 +167,7 @@ def test_rescale_objective_and_restore_units(model, coefficient):
 def test_extreme_units_cannot_generate_false_business_status(
     objective, matrix, rhs, variables, code
 ):
-    p = Problem(
-        variables, objective, matrix, (Constraint("capacity", "<="),), rhs, "max"
-    )
+    p = Problem(variables, objective, matrix, (Constraint("capacity", "<="),), rhs, "max")
     result = solve(p)
     assert result.solve_status is SolveStatus.NUMERICAL_FAILURE
     assert result.objective is None and result.metrics.raw_status is None

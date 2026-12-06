@@ -104,9 +104,7 @@ def atomic_write_text(
 ) -> None:
     """Write UTF-8 text completely before atomically publishing it.
 
-    With ``overwrite=False``, publishing uses a hard link so an existing file
-    is never replaced. The target volume therefore needs hard-link support,
-    which is available on the Windows NTFS and normal developer filesystems.
+    Publish without replacement using Windows rename or a POSIX hard link.
     """
     descriptor, temporary = _temporary_path(destination)
     try:
@@ -116,6 +114,9 @@ def atomic_write_text(
             os.fsync(handle.fileno())
         if overwrite:
             replacer(temporary, destination)
+        elif os.name == "nt":
+            # Windows rename atomically fails if the destination already exists.
+            os.rename(temporary, destination)
         else:
             os.link(temporary, destination)
             temporary.unlink()

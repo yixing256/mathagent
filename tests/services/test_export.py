@@ -7,6 +7,7 @@ import io
 from pathlib import Path
 
 import numpy as np
+import pytest
 from mathagent.core.fit_types import CurveFitProblem, FitSolution
 from mathagent.core.lp_types import Metrics, Solution, SolveStatus
 from mathagent.core.mip_types import Incumbent, MixedIntegerProblem, MixedIntegerSolution
@@ -16,8 +17,8 @@ from mathagent.core.nonlinear_types import (
     NonlinearSolution,
 )
 from mathagent.services._jsonio import loads, read_json_object
-from mathagent.services.export import export_run, export_run_csv, export_run_json
-from mathagent.services.project_store import ProjectStore
+from mathagent.services.export import ExportError, export_run, export_run_csv, export_run_json
+from mathagent.services.project_store import MANIFEST_FILENAME, PROJECT_LOCK_FILENAME, ProjectStore
 
 from .helpers import profit_case
 
@@ -105,6 +106,28 @@ def test_empty_objective_stays_empty_while_zero_stays_zero(tmp_path: Path) -> No
         if row["section"] == "solution" and row["item"] == "objective"
     )
     assert zero_row["value"] == "0.0"
+
+
+@pytest.mark.parametrize("export", [export_run_json, export_run_csv])
+def test_export_preserves_project_managed_files(tmp_path: Path, export) -> None:
+    store = ProjectStore.create(tmp_path / "工程", "保护历史")
+    case = profit_case()
+    for run_id in ("first", "second"):
+        store.save_run(case.problem, case.solution, task_id=run_id, run_id=run_id)
+    for target in (
+        store.directory / MANIFEST_FILENAME,
+        store.run_path("first"),
+        store.run_path("second"),
+        store.directory / "runs" / ".." / PROJECT_LOCK_FILENAME,
+    ):
+        before = target.read_bytes()
+        with pytest.raises(ExportError):
+            export(store, "first", target)
+        assert target.read_bytes() == before
+
+    destination = store.directory / "导出" / "result"
+    assert export(store, "first", destination) == destination
+    assert destination.is_file()
 
 
 def test_export_dispatch_checks_extension_and_replaces_atomically(tmp_path: Path) -> None:
@@ -202,7 +225,8 @@ def test_nonlinear_and_fit_export_keep_specialized_fields(tmp_path: Path) -> Non
 
     fit_problem = CurveFitProblem(
         x=np.array([0.0, 1.0, 2.0]),
-        y=np.array([1.0, 3.0, 5.0]),
+        y=np.array([1.0, 13.0, 5.0]),
+        weights=np.array([1.0, 0.0, 1.0]),
         degree=1,
         parameters=(),
     )
@@ -211,7 +235,7 @@ def test_nonlinear_and_fit_export_keep_specialized_fields(tmp_path: Path) -> Non
         metrics=Metrics(),
         parameters={"a": 2.0, "b": 1.0},
         predictions=np.array([1.0, 3.0, 5.0]),
-        residuals=np.array([0.0, 0.0, 0.0]),
+        residuals=np.array([0.0, 10.0, 0.0]),
         rss=0.0,
         weighted_rss=0.0,
         rank=2,
@@ -243,12 +267,15 @@ def test_nonlinear_and_fit_export_keep_specialized_fields(tmp_path: Path) -> Non
         "unit": "",
         "detail": "",
     } in fit_rows
-    assert any(
-        row["section"] == "fit_sample"
-        and row["item"] == "2"
-        and row["detail"] == '{"residual":0.0}'
+    assert [
+        (row["item"], row["value"], loads(row["detail"]))
         for row in fit_rows
-    )
+        if row["section"] == "fit_sample"
+    ] == [
+        ("0", "1.0", {"residual": 0.0}),
+        ("1", "3.0", {"residual": 10.0}),
+        ("2", "5.0", {"residual": 0.0}),
+    ]
     assert any(row["section"] == "warning" and row["value"] == "示例警告" for row in fit_rows)
 
 

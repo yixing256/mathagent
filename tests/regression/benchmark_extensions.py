@@ -3,11 +3,12 @@
 import json
 from statistics import median
 from time import perf_counter
+
 import numpy as np
-from mathagent.core.lp_types import Problem, Variable, Constraint
+from mathagent.core.fit_types import CurveFitProblem
+from mathagent.core.lp_types import Constraint, Problem, Variable
 from mathagent.core.mip_types import MixedIntegerProblem
 from mathagent.core.nonlinear_types import NonlinearProblem
-from mathagent.core.fit_types import CurveFitProblem
 from mathagent.solvers import solve
 
 

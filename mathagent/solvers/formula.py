@@ -1,11 +1,14 @@
 """Restricted scalar expressions with vectorized evaluation and reverse-mode derivatives."""
 
 from __future__ import annotations
+
 import ast
 import keyword
 from collections.abc import Mapping
 from dataclasses import dataclass
+
 import numpy as np
+
 from mathagent.core.lp_types import FloatArray
 
 
@@ -62,7 +65,7 @@ class Formula:
                 if not np.isfinite(value):
                     raise FormulaError("常量超出范围", pos)
                 item = Node("num", pos, number=value)
-            elif isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.USub, ast.UAdd)):
+            elif isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.USub | ast.UAdd):
                 item = Node(
                     "scale",
                     pos,
@@ -72,9 +75,7 @@ class Formula:
             elif isinstance(n, ast.BinOp) and isinstance(n.op, ast.Pow):
                 power = n.right
                 sign = 1
-                if isinstance(power, ast.UnaryOp) and isinstance(
-                    power.op, (ast.USub, ast.UAdd)
-                ):
+                if isinstance(power, ast.UnaryOp) and isinstance(power.op, ast.USub | ast.UAdd):
                     sign = -1 if isinstance(power.op, ast.USub) else 1
                     power = power.operand
                 if (
@@ -90,7 +91,7 @@ class Formula:
                     number=sign * float(power.value),
                 )
             elif isinstance(n, ast.BinOp) and isinstance(
-                n.op, (ast.Add, ast.Sub, ast.Mult, ast.Div)
+                n.op, ast.Add | ast.Sub | ast.Mult | ast.Div
             ):
                 item = Node(
                     type(n.op).__name__,

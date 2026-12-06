@@ -10,9 +10,9 @@ TextImportOptions/preview 的做法），保证切换编码、改选列时前后
 from __future__ import annotations
 
 import csv
-import io
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TextIO
 
 from mathagent.core.contracts import FieldIssue, ImportSpec
 
@@ -46,14 +46,19 @@ def sniff_encoding(path: Path) -> str:
     注意顺序：带 BOM 的文件用纯 utf-8 也能解码，但 BOM 会留在首列名里，
     所以必须先试 utf-8-sig。用户可在 B 的界面手动改选；此函数只给初始建议。
     """
-    data = path.read_bytes()
     for enc in ("utf-8-sig", "gbk"):
         try:
-            data.decode(enc)
+            with path.open(encoding=enc) as source:
+                while source.read(64 * 1024):
+                    pass
         except UnicodeDecodeError:
             continue
+        except OSError as exc:
+            raise CsvImportError(f"无法读取文件：{path}") from exc
         return enc
-    raise CsvImportError(f"无法识别文件编码：{path.name}（已尝试 {', '.join(SUPPORTED_ENCODINGS)}）")
+    raise CsvImportError(
+        f"无法识别文件编码：{path.name}（已尝试 {', '.join(SUPPORTED_ENCODINGS)}）"
+    )
 
 
 def read_table(path: Path, spec: ImportSpec, max_rows: int | None = None) -> TableData:
@@ -63,30 +68,44 @@ def read_table(path: Path, spec: ImportSpec, max_rows: int | None = None) -> Tab
     显式声明：error 记 FieldIssue；skip_row 丢弃该行（不隐式填 0）。
     """
     if spec.encoding not in SUPPORTED_ENCODINGS:
-        raise CsvImportError(f"不支持的编码：{spec.encoding}（支持 {', '.join(SUPPORTED_ENCODINGS)}）")
+        raise CsvImportError(
+            f"不支持的编码：{spec.encoding}（支持 {', '.join(SUPPORTED_ENCODINGS)}）"
+        )
     if len(spec.delimiter) != 1:
         raise CsvImportError(f"分隔符必须是单个字符，收到：{spec.delimiter!r}")
+    if max_rows is not None and max_rows < 0:
+        raise CsvImportError("预览行数不能为负数")
+    encoding = "utf-8-sig" if spec.encoding == "utf-8" else spec.encoding
     try:
-        text = path.read_text(encoding=spec.encoding)
+        with path.open(encoding=encoding, newline="") as source:
+            return _read_rows(source, spec, max_rows, path.name)
+    except csv.Error as exc:
+        raise CsvImportError(f"CSV 格式错误（{path.name}）：{exc}") from exc
     except UnicodeDecodeError as exc:
-        raise CsvImportError(f"用 {spec.encoding} 解码失败，请换一种编码再预览（{path.name}）") from exc
+        raise CsvImportError(
+            f"用 {spec.encoding} 解码失败，请换一种编码再预览（{path.name}）"
+        ) from exc
     except OSError as exc:
         raise CsvImportError(f"无法读取文件：{path}") from exc
 
-    reader = csv.reader(io.StringIO(text, newline=""), delimiter=spec.delimiter)
+
+def _read_rows(source: TextIO, spec: ImportSpec, max_rows: int | None, name: str) -> TableData:
+    reader = csv.reader(source, delimiter=spec.delimiter, strict=True)
     issues: list[FieldIssue] = []
 
     try:
         raw_header = next(reader)
     except StopIteration:
-        raise CsvImportError(f"文件是空的：{path.name}") from None
+        raise CsvImportError(f"文件是空的：{name}") from None
     header = tuple(name.strip() for name in raw_header)
 
     seen: dict[str, int] = {}
     for idx, name in enumerate(header):
         if not name:
             issues.append(
-                FieldIssue(row=1, column=f"第{idx + 1}列", message="列名为空", kind="missing_column")
+                FieldIssue(
+                    row=1, column=f"第{idx + 1}列", message="列名为空", kind="missing_column"
+                )
             )
         elif name in seen:
             issues.append(
@@ -105,7 +124,10 @@ def read_table(path: Path, spec: ImportSpec, max_rows: int | None = None) -> Tab
     rows: list[TableRow] = []
     prev_line = reader.line_num
     data_row = 0
-    for record in reader:
+    while max_rows is None or data_row < max_rows:
+        record = next(reader, None)
+        if record is None:
+            break
         start_row = prev_line + 1
         prev_line = reader.line_num
         if not record or all(cell.strip() == "" for cell in record):
@@ -140,7 +162,5 @@ def read_table(path: Path, spec: ImportSpec, max_rows: int | None = None) -> Tab
             if spec.missing_policy == "skip_row":
                 continue
         rows.append(TableRow(cells=cells, source_row=start_row, data_row=data_row))
-        if max_rows is not None and len(rows) >= max_rows:
-            break
 
     return TableData(header=header, rows=tuple(rows), issues=tuple(issues))

@@ -21,7 +21,7 @@ from mathagent.ai.secure_store import (
 
 PROBE_SERVICE = "mathagent"
 PROBE_ACCOUNT = "mathagent-probe"
-PROBE_SECRET = "sk-probe-0123456789abcdef"
+PROBE_SECRET = "sk-fake-fixture-value3210"
 
 
 def cmdkey_targets() -> str:

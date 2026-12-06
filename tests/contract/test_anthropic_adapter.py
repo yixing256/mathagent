@@ -43,3 +43,47 @@ def test_usage_and_length_finish_are_mapped():
     assert usage[0].input_tokens == 52
     assert any(u.output_tokens == 37 for u in usage)
     assert any(c.finish_reason is FinishReason.LENGTH for c in chunks)
+
+
+def test_nested_malformed_event_reports_protocol_error():
+    import pytest
+
+    from mathagent.ai.errors import LLMError, LLMErrorCode
+
+    with pytest.raises(LLMError) as err:
+        list(anthropic_adapter.parse_stream(["event: content_block_delta", 'data: {"delta":42}']))
+    assert err.value.code is LLMErrorCode.PROTOCOL
+
+
+def test_non_numeric_usage_does_not_break_a_valid_response():
+    chunks = list(
+        anthropic_adapter.parse_stream(
+            [
+                "event: message_start",
+                'data: {"message":{"usage":{"input_tokens":"unknown","output_tokens":2}}}',
+                "event: message_stop",
+                "data: {}",
+            ]
+        )
+    )
+    assert chunks[0].usage.input_tokens is None
+    assert chunks[0].usage.output_tokens == 2
+    assert chunks[0].usage.total_tokens is None
+
+
+def test_error_detail_redacts_echoed_credential():
+    import pytest
+
+    from mathagent.ai.errors import LLMError
+
+    marker = "sk-fake-redaction-fixture"
+    with pytest.raises(LLMError) as err:
+        list(
+            anthropic_adapter.parse_stream(
+                [
+                    "event: error",
+                    'data: {"error":{"type":"api_error","message":"' + marker + '"}}',
+                ]
+            )
+        )
+    assert marker not in str(err.value) and marker not in err.value.detail

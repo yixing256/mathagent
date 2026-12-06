@@ -91,6 +91,15 @@ def _error_of(kind: str, error: Mapping[str, Any]) -> LLMError:
     return LLMError(LLMErrorCode.PROTOCOL, text)
 
 
+def _object_field(data: Mapping[str, Any], key: str) -> Mapping[str, Any]:
+    value = data.get(key)
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise LLMError(LLMErrorCode.PROTOCOL, f"invalid object field: {key}")
+    return value
+
+
 def parse_stream(lines: Iterable[str]) -> Iterator[LLMChunk]:
     """命名事件 + data 行成对出现；空行是事件结束。"""
     event = ""
@@ -117,21 +126,29 @@ def parse_stream(lines: Iterable[str]) -> Iterator[LLMChunk]:
             raise LLMError(LLMErrorCode.PROTOCOL, f"unexpected SSE payload: {raw[:200]}")
 
         if event == "content_block_start":
-            block = data.get("content_block") or {}
+            block = _object_field(data, "content_block")
             if block.get("type") == "tool_use":
                 yield LLMChunk(
                     ChunkKind.TOOL_DELTA,
-                    tool_call={"index": block.get("index"), "name": block.get("name")},
+                    tool_call={
+                        "index": data.get("index"),
+                        "id": block.get("id"),
+                        "name": block.get("name"),
+                    },
                 )
         elif event == "message_start":
-            usage = (data.get("message") or {}).get("usage") or {}
+            usage = _object_field(_object_field(data, "message"), "usage")
             yield LLMChunk(
                 ChunkKind.USAGE,
                 usage=Usage.from_raw(usage.get("input_tokens"), usage.get("output_tokens")),
             )
         elif event == "content_block_delta":
-            delta = data.get("delta") or {}
-            if delta.get("type") == "text_delta" and delta.get("text"):
+            delta = _object_field(data, "delta")
+            if (
+                delta.get("type") == "text_delta"
+                and isinstance(delta.get("text"), str)
+                and delta["text"]
+            ):
                 yield LLMChunk(ChunkKind.TEXT_DELTA, text=delta["text"])
             elif delta.get("type") == "input_json_delta":
                 yield LLMChunk(
@@ -142,10 +159,10 @@ def parse_stream(lines: Iterable[str]) -> Iterator[LLMChunk]:
                     },
                 )
         elif event == "message_delta":
-            usage = data.get("usage") or {}
+            usage = _object_field(data, "usage")
             if usage.get("output_tokens") is not None:
                 yield LLMChunk(ChunkKind.USAGE, usage=Usage.from_raw(None, usage["output_tokens"]))
-            reason = (data.get("delta") or {}).get("stop_reason")
+            reason = _object_field(data, "delta").get("stop_reason")
             if reason and not finished:
                 finished = True
                 yield LLMChunk(
@@ -156,7 +173,8 @@ def parse_stream(lines: Iterable[str]) -> Iterator[LLMChunk]:
             finished = True
             yield LLMChunk(ChunkKind.DONE)
         elif event == "error":
-            raise _error_of(str((data.get("error") or {}).get("type", "")), data.get("error") or {})
+            error = _object_field(data, "error")
+            raise _error_of(str(error.get("type", "")), error)
     if not finished:
         # 连接在 message_stop 之前就断了：半句话不能当完整答案。
         raise LLMError(

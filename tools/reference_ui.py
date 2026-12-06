@@ -4,8 +4,8 @@
 界面线程的槽里才允许碰控件——B 照这个骨架写，就不会在子线程里改 UI。
 
 用法：
-    .venv\\Scripts\\python tools\\reference_ui.py            # 手动点「解释」
-    .venv\\Scripts\\python tools\\reference_ui.py --auto     # 启动后自动跑一次（截图用）
+    .venv\\Scripts\\python -m tools.reference_ui            # 手动点「解释」
+    .venv\\Scripts\\python -m tools.reference_ui --auto     # 启动后自动跑一次（截图用）
 """
 
 from __future__ import annotations
@@ -13,10 +13,11 @@ from __future__ import annotations
 import os
 import sys
 
-from mathagent.ai.secure_store import KeyringStore
-from mathagent.services.api import AI_API_VERSION, ExplainService, build_client
+from mathagent.services.api import AI_API_VERSION, ExplainService, KeyringStore, build_client
 from PySide6.QtCore import QThread, QTimer, Signal
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QFormLayout,
     QGroupBox,
@@ -63,8 +64,7 @@ class ExplainWorker(QThread):
         self.finished_with.emit(outcome)
 
 
-# 关窗后仍在收尾的线程放这里，避免被 Python 提前回收
-_LINGER: list[ExplainWorker] = []
+SAMPLE_OUTPUT = (("甲", 2.0, "批"), ("乙", 2.0, "批"))
 
 
 class ReferenceWindow(QMainWindow):
@@ -73,6 +73,7 @@ class ReferenceWindow(QMainWindow):
         self.setWindowTitle(f"MathAgent · D 参考界面 (api v{AI_API_VERSION})")
         self.resize(880, 620)
         self._worker: ExplainWorker | None = None
+        self._closing = False
         self._store = KeyringStore()
 
         central = QWidget()
@@ -110,11 +111,12 @@ class ReferenceWindow(QMainWindow):
     def _build_result(self) -> QGroupBox:
         box = QGroupBox("结果（A 的记录；这里放一条看看）")
         layout = QVBoxLayout(box)
-        self.table = QTableWidget(1, 3)
+        self.table = QTableWidget(len(SAMPLE_OUTPUT), 3)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setHorizontalHeaderLabels(["变量", "取值", "单位"])
-        for value in [("甲", "2", "批")]:
-            for row, text in enumerate(value):
-                self.table.setItem(0, row, QTableWidgetItem(text))
+        for row, (name, amount, unit) in enumerate(SAMPLE_OUTPUT):
+            for column, text in enumerate((name, f"{amount:g}", unit)):
+                self.table.setItem(row, column, QTableWidgetItem(text))
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.table)
 
@@ -173,7 +175,7 @@ class ReferenceWindow(QMainWindow):
         state, message = self._service().settings_state()
         hint = ""
         if state == "ready":
-            saved = (self._store.get(PROFILE) or "").strip()
+            saved = "" if self._env().get(ENV_KEY) else (self._store.get(PROFILE) or "").strip()
             if saved:
                 # 只回显末尾四位，完整密钥不进界面（角色包 §4）
                 hint = f"（已保存，结尾 {saved[-4:]}）"
@@ -192,8 +194,8 @@ class ReferenceWindow(QMainWindow):
             "run_id": "run-demo-1",
             "objective_text": "在机时限制下让利润最大",
             "status": "optimal",
-            "values": {"甲": 2.0, "乙": 2.0},
-            "units": {"甲": "批", "乙": "批"},
+            "values": {name: amount for name, amount, _ in SAMPLE_OUTPUT},
+            "units": {name: unit for name, _, unit in SAMPLE_OUTPUT},
             "objective_value": 10.0,
             "objective_unit": "万元",
         }
@@ -201,6 +203,7 @@ class ReferenceWindow(QMainWindow):
         worker.delta.connect(self.text.insertPlainText)  # 信号 → 界面线程槽
         worker.finished_with.connect(self.on_finished)
         self._worker = worker
+        worker.finished.connect(self._worker_finished)
         worker.start()
 
     def request_stop(self) -> None:
@@ -217,26 +220,17 @@ class ReferenceWindow(QMainWindow):
         self.explain.setEnabled(True)
         self.stop.setEnabled(False)
 
-    def closeEvent(self, event: object) -> None:
-        """关窗口时先让工作线程停下，别把还在跑的线程留给解释器收尸。
+    def _worker_finished(self) -> None:
+        if self._closing:
+            self.close()
 
-        B 抄这段界面最容易漏掉这里：流式还没结束就关窗，QThread 仍在跑，
-        进程退出时要么报 "QThread: Destroyed while thread is still running"，
-        要么直接崩。按契约 §7：置停止标志、等它自己收尾，**不 terminate**。
-        """
-        worker = self._worker
-        if worker is not None and worker.isRunning():
-            worker.request_stop()
-            if not worker.wait(5000):
-                # 5 秒还没停下说明取消链有问题；宁可让它脱离窗口自行收尾，
-                # 也不 terminate（契约 §7 明确禁止）。
-                worker.setParent(None)
-                _LINGER.append(worker)
-                worker.finished.connect(
-                    lambda: _LINGER.remove(worker) if worker in _LINGER else None
-                )
-                print("警告：工作线程 5 秒内没有停下，已脱离窗口自行收尾。", file=sys.stderr)
-        super().closeEvent(event)  # type: ignore[arg-type]
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self._worker is not None and self._worker.isRunning():
+            self._closing = True
+            self.request_stop()
+            event.ignore()
+            return
+        super().closeEvent(event)
 
 
 def main() -> int:

@@ -2,12 +2,11 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from scipy.sparse import csr_matrix
-
 from mathagent.core.lp_types import Constraint, Problem, Variable
 from mathagent.core.tolerance import ATOL, RTOL
 from mathagent.solvers.lp_compile import compile_problem
 from mathagent.solvers.lp_verify import verify
+from scipy.sparse import csr_matrix
 
 
 def model() -> Problem:
@@ -88,9 +87,7 @@ def test_rejects_malformed_backend_candidate(candidate: object) -> None:
     p = model()
     result = verify(p, compile_problem(p), candidate, -10)
     assert result.issues[0].field == "backend.x"
-    assert (
-        not result.values and result.objective is None and result.max_violation is None
-    )
+    assert not result.values and result.objective is None and result.max_violation is None
 
 
 @pytest.mark.parametrize("bad", [np.nan, np.inf, 2j, 2 + 0j, "2"])
@@ -132,9 +129,7 @@ def test_row_tolerance_scales_in_original_units(
     limit: float, factor: float, accepted: bool
 ) -> None:
     x = limit + factor * (ATOL + RTOL * limit)
-    p = Problem(
-        (Variable("x", lower=None),), [0], [[1]], (Constraint("R", "<="),), [limit]
-    )
+    p = Problem((Variable("x", lower=None),), [0], [[1]], (Constraint("R", "<="),), [limit])
     result = verify(p, compile_problem(p), [x], 0)
     assert (not result.issues) is accepted
     assert result.diagnostics[0].violation == pytest.approx(x - limit)

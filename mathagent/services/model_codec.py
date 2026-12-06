@@ -15,6 +15,7 @@ from numpy.typing import ArrayLike, NDArray
 from scipy import sparse  # type: ignore[import-untyped]
 
 from mathagent.core.contracts import JsonObject, JsonValue
+from mathagent.core.contracts import Problem as NamedProblem
 from mathagent.core.fit_types import CurveFitProblem, FitSolution
 from mathagent.core.lp_types import (
     Constraint,
@@ -42,6 +43,7 @@ from mathagent.core.nonlinear_types import (
 MODEL_CODEC_VERSION = 1
 
 Model: TypeAlias = Problem | MixedIntegerProblem | NonlinearProblem | CurveFitProblem
+ModelInput: TypeAlias = Model | NamedProblem
 AnySolution: TypeAlias = Solution | MixedIntegerSolution | NonlinearSolution | FitSolution
 AnyOptions: TypeAlias = SolveOptions | NonlinearOptions
 ConstraintSense: TypeAlias = Literal["<=", ">=", "="]
@@ -470,8 +472,10 @@ def _decode_fit(value: object) -> CurveFitProblem:
     )
 
 
-def encode_model(problem: Model) -> JsonObject:
-    """Encode one of E's four public model dataclasses."""
+def encode_model(problem: ModelInput) -> JsonObject:
+    """Normalize named CSV models and encode the solver-ready model."""
+    if isinstance(problem, NamedProblem):
+        problem = problem.to_linear_problem()
     if isinstance(problem, MixedIntegerProblem):
         return {
             "schema_version": MODEL_CODEC_VERSION,

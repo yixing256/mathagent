@@ -29,8 +29,8 @@ from mathagent.core.contracts import (
 from mathagent.services._jsonio import dumps, loads, require_object, safe_identifier
 from mathagent.services.model_codec import (
     AnyOptions,
-    Model,
     ModelCodecError,
+    ModelInput,
     decode_solution,
     encode_model,
     encode_options,
@@ -112,7 +112,7 @@ def _snapshot(control: _TaskControl) -> TaskSnapshot:
 def _request_object(
     task_id: str,
     run_id: str,
-    problem: Model,
+    problem: ModelInput,
     options: AnyOptions | None,
 ) -> JsonObject:
     return {
@@ -310,7 +310,7 @@ class TaskManager:
 
     def submit(
         self,
-        problem: Model,
+        problem: ModelInput,
         options: AnyOptions | None = None,
         *,
         run_id: str | None = None,
@@ -453,7 +453,7 @@ class TaskManager:
     def _monitor(
         self,
         control: _TaskControl,
-        problem: Model,
+        problem: ModelInput,
         options: AnyOptions | None,
         timeout_seconds: float,
     ) -> None:

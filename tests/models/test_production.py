@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
 from mathagent.core import units
 from mathagent.core.contracts import ImportSpec
 from mathagent.services.csv_import import TableData, TableRow, read_table

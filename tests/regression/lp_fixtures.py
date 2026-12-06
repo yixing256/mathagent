@@ -4,9 +4,8 @@ import json
 from pathlib import Path
 
 import numpy as np
-from scipy.sparse import csr_matrix
-
 from mathagent.core.lp_types import Constraint, Problem, Variable
+from scipy.sparse import csr_matrix
 
 ROOT = Path(__file__).resolve().parent
 MODELS = json.loads((ROOT / "cases/lp_models.json").read_text(encoding="utf-8"))

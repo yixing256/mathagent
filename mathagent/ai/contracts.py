@@ -62,11 +62,15 @@ class Usage:
     total_tokens: int | None = None
 
     @classmethod
-    def from_raw(cls, input_tokens: int | None, output_tokens: int | None) -> Usage:
+    def from_raw(cls, input_tokens: object, output_tokens: object) -> Usage:
+        def count(raw: object) -> int | None:
+            return raw if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0 else None
+
+        input_count, output_count = count(input_tokens), count(output_tokens)
         total = None
-        if input_tokens is not None and output_tokens is not None:
-            total = input_tokens + output_tokens
-        return cls(input_tokens, output_tokens, total)
+        if input_count is not None and output_count is not None:
+            total = input_count + output_count
+        return cls(input_count, output_count, total)
 
     def merged(self, other: Usage) -> Usage:
         """两种协议都是分段报用量（先 input，后 output），这里取后到者优先。"""

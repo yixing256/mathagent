@@ -1,9 +1,12 @@
 """Validation shared by the formula-based numerical models."""
 
 from time import perf_counter
+
 import numpy as np
 from numpy.typing import ArrayLike
-from mathagent.core.lp_types import Issue, SolveOptions, FloatArray, Variable
+
+from mathagent.core.lp_types import FloatArray, Issue, SolveOptions, Variable
+
 from .formula import FormulaError
 
 
@@ -25,7 +28,7 @@ def deadline(options: SolveOptions | None) -> float:
     seconds = 30.0 if options is None else options.time_limit_seconds
     if (
         isinstance(seconds, bool)
-        or not isinstance(seconds, (int, float))
+        or not isinstance(seconds, int | float)
         or not np.isfinite(seconds)
         or seconds <= 0
     ):
@@ -56,12 +59,8 @@ def bounds(variables: tuple[Variable, ...]) -> tuple[FloatArray, FloatArray]:
     names = tuple(v.id for v in variables)
     if not names or len(set(names)) != len(names):
         raise ModelError("variables", "变量须非空且 ID 唯一")
-    lo = np.array(
-        [v.lower if v.lower is not None else -np.inf for v in variables], dtype=float
-    )
-    hi = np.array(
-        [v.upper if v.upper is not None else np.inf for v in variables], dtype=float
-    )
+    lo = np.array([v.lower if v.lower is not None else -np.inf for v in variables], dtype=float)
+    hi = np.array([v.upper if v.upper is not None else np.inf for v in variables], dtype=float)
     bad = np.flatnonzero(
         np.isnan(lo) | np.isnan(hi) | (lo > hi) | np.isposinf(lo) | np.isneginf(hi)
     )

@@ -5,8 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Final, Literal, TypeAlias
+from typing import TYPE_CHECKING, Final, Literal, TypeAlias
 from uuid import uuid4
+
+if TYPE_CHECKING:
+    from mathagent.core.lp_types import Problem as LinearProblem
+
 
 JsonScalar: TypeAlias = str | int | float | bool | None
 JsonValue: TypeAlias = JsonScalar | list["JsonValue"] | dict[str, "JsonValue"]
@@ -256,3 +260,35 @@ class Problem:
     objective: Objective
     constraints: tuple[Constraint, ...]
     notes: tuple[str, ...] = ()
+
+    def to_linear_problem(self) -> LinearProblem:
+        """按产品 ID 对齐矩阵列，同时保留原题的单位、上下界与目标常数。"""
+        import numpy as np
+
+        from mathagent.core.lp_types import Constraint as LinearConstraint
+        from mathagent.core.lp_types import Problem as LinearProblem
+        from mathagent.core.lp_types import Variable as LinearVariable
+
+        ids = [variable.id for variable in self.variables]
+        known = set(ids)
+
+        def coefficients(row: dict[str, float]) -> list[float]:
+            unknown = row.keys() - known
+            if unknown:
+                raise ValueError(f"系数引用了未知产品: {', '.join(sorted(unknown))}")
+            return [row.get(key, 0.0) for key in ids]
+
+        rows = [coefficients(row.coefficients) for row in self.constraints]
+        return LinearProblem(
+            variables=tuple(LinearVariable(v.id, v.unit, v.lower, v.upper) for v in self.variables),
+            objective=coefficients(self.objective.coefficients),
+            matrix=np.asarray(rows, dtype=float).reshape(len(rows), len(ids)),
+            constraints=tuple(
+                LinearConstraint(row.name, "=" if row.sense == "==" else row.sense, row.unit)
+                for row in self.constraints
+            ),
+            rhs=[row.rhs for row in self.constraints],
+            direction=self.objective.direction,
+            constant=self.objective.constant,
+            objective_unit=self.objective.unit,
+        )

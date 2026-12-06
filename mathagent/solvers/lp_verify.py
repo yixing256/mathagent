@@ -45,9 +45,7 @@ def _candidate_issue(value: object, variable_ids: tuple[str, ...]) -> Issue:
     try:
         array = np.asarray(value)
     except (ValueError, TypeError, OverflowError):
-        return Issue(
-            "invalid_candidate_shape", "backend.x", "候选解须为与变量数相符的一维向量"
-        )
+        return Issue("invalid_candidate_shape", "backend.x", "候选解须为与变量数相符的一维向量")
     if array.shape != (len(variable_ids),):
         return Issue(
             "invalid_candidate_shape",
@@ -85,9 +83,7 @@ def _objective(
 ) -> tuple[float | None, Issue | None]:
     backend = _real_array(backend_fun, ())
     if backend is None:
-        return None, Issue(
-            "invalid_backend_objective", "backend.fun", "后端目标须为有限实数"
-        )
+        return None, Issue("invalid_backend_objective", "backend.fun", "后端目标须为有限实数")
     with np.errstate(over="ignore", invalid="ignore"):
         linear = float(compiled.objective @ x)
     restored = compiled.sign * float(backend.item()) * objective_factor
@@ -95,9 +91,7 @@ def _objective(
     if not isfinite(linear) or not isfinite(objective) or not isfinite(restored):
         return None, Issue("nonfinite_objective", "objective", "原目标复算溢出")
     if abs(linear - restored) > _tolerance(linear, restored):
-        return None, Issue(
-            "objective_mismatch", "backend.fun", "后端目标与原目标的线性项不一致"
-        )
+        return None, Issue("objective_mismatch", "backend.fun", "后端目标与原目标的线性项不一致")
     return objective, None
 
 
@@ -222,10 +216,7 @@ def verify(
                 )
 
     if issues:
-        if any(
-            issue.code in {"nonfinite_activity", "nonfinite_bound_slack"}
-            for issue in issues
-        ):
+        if any(issue.code in {"nonfinite_activity", "nonfinite_bound_slack"} for issue in issues):
             return Verification({}, None, tuple(diagnostics), tuple(issues), None)
         return Verification({}, None, tuple(diagnostics), tuple(issues), max_violation)
     values = dict(zip(compiled.variable_ids, x.tolist(), strict=True))

@@ -14,7 +14,6 @@ import math
 from pathlib import Path
 
 import pytest
-
 from mathagent.core.contracts import Problem
 from mathagent.core.tolerance import ATOL, RTOL
 from mathagent.services.csv_import import read_table
@@ -99,9 +98,9 @@ def test_hand_computed_regression(case: str) -> None:
         return
 
     assert optimum is not None
-    assert close(optimum, expected["objective_value"]), (
-        f"{case}: 模型最优值 {optimum} 与手算 {expected['objective_value']} 不符"
-    )
+    assert close(
+        optimum, expected["objective_value"]
+    ), f"{case}: 模型最优值 {optimum} 与手算 {expected['objective_value']} 不符"
     solution: dict[str, float] = expected["solution"]
     assert feasible(problem, solution), f"{case}: 手算方案不满足模型限制"
     assert close(objective_at(problem, solution), expected["objective_value"])

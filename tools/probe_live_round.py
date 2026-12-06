@@ -68,7 +68,7 @@ def case_ok(env: dict[str, str]) -> None:
 
 def case_bad_key(env: dict[str, str]) -> None:
     broken = dict(env)
-    broken["MATHAGENT_LLM_API_KEY_OPENAI_COMPATIBLE"] = "sk-definitely-not-valid-0000"
+    broken["MATHAGENT_LLM_API_KEY_OPENAI_COMPATIBLE"] = "sk-fake-fixture-value3210"
     service = _service(broken)
     started = time.monotonic()
     outcome = service.explain(dict(RUN), on_delta=lambda _text: None)

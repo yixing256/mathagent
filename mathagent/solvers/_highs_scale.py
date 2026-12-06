@@ -8,7 +8,7 @@ import numpy as np
 
 from mathagent.core.lp_types import FloatArray, Issue, SolveStatus
 
-from .lp_compile import CompileError, CompiledLP, IndexArray, Matrix
+from .lp_compile import CompiledLP, CompileError, IndexArray, Matrix
 
 # Conservative working range for the HiGHS versions distributed with SciPy 1.11–1.14.
 _SMALL_MATRIX = 1e-9
@@ -21,9 +21,7 @@ def _unsafe_coefficients(
     values: FloatArray,
 ) -> np.ndarray[tuple[int, ...], np.dtype[np.bool_]]:
     magnitude = np.abs(values)
-    return (magnitude >= _LARGE_MATRIX) | (
-        (magnitude > 0) & (magnitude <= _SMALL_MATRIX)
-    )
+    return (magnitude >= _LARGE_MATRIX) | ((magnitude > 0) & (magnitude <= _SMALL_MATRIX))
 
 
 def _scale_rows(
@@ -40,18 +38,14 @@ def _scale_rows(
     if isinstance(matrix, np.ndarray):
         step = max(1, chunk // matrix.shape[1])
         for start in range(0, len(rhs), step):
-            flagged[start : start + step] |= _unsafe_coefficients(
-                matrix[start : start + step]
-            ).any(axis=1)
+            flagged[start : start + step] |= _unsafe_coefficients(matrix[start : start + step]).any(
+                axis=1
+            )
     else:
         for start in range(0, len(matrix.data), chunk):
-            offsets = np.flatnonzero(
-                _unsafe_coefficients(matrix.data[start : start + chunk])
-            )
+            offsets = np.flatnonzero(_unsafe_coefficients(matrix.data[start : start + chunk]))
             if offsets.size:
-                flagged[
-                    np.searchsorted(matrix.indptr, offsets + start, side="right") - 1
-                ] = True
+                flagged[np.searchsorted(matrix.indptr, offsets + start, side="right") - 1] = True
     if not flagged.any():
         return matrix, rhs
     scaled, limits = matrix.copy(), rhs.copy()
@@ -115,10 +109,6 @@ def prepare_highs(model: CompiledLP) -> tuple[CompiledLP, float]:
                 "目标系数量级相差过大，请调整变量单位。",
             )
             raise CompileError(issue, SolveStatus.NUMERICAL_FAILURE)
-    ub, bub = _scale_rows(
-        model.A_ub, model.b_ub, model.ub_row_indices, model.constraint_ids
-    )
-    eq, beq = _scale_rows(
-        model.A_eq, model.b_eq, model.eq_row_indices, model.constraint_ids
-    )
+    ub, bub = _scale_rows(model.A_ub, model.b_ub, model.ub_row_indices, model.constraint_ids)
+    eq, beq = _scale_rows(model.A_eq, model.b_eq, model.eq_row_indices, model.constraint_ids)
     return replace(model, c=c, A_ub=ub, b_ub=bub, A_eq=eq, b_eq=beq), factor

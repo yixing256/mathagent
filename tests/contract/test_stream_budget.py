@@ -88,3 +88,37 @@ def test_fast_stream_is_not_cut() -> None:
         chunk.text for chunk in client.stream(request()) if chunk.kind is ChunkKind.TEXT_DELTA
     )
     assert text.startswith("起")
+
+
+@pytest.mark.parametrize("heartbeat", [False, True])
+def test_pending_network_read_can_be_interrupted(
+    monkeypatch: pytest.MonkeyPatch, heartbeat: bool
+) -> None:
+    import asyncio
+
+    import httpx
+    from mathagent.ai.transport import Transport
+
+    closed = False
+
+    class WaitingStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            while True:
+                await asyncio.sleep(0.01 if heartbeat else 5.0)
+                yield b": keepalive\n\n"
+
+        async def aclose(self) -> None:
+            nonlocal closed
+            closed = True
+
+    mock = httpx.MockTransport(lambda req: httpx.Response(200, stream=WaitingStream()))
+    network_client = httpx.AsyncClient(transport=mock)
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: network_client)
+    transport = Transport()
+    env = {**ENV, "MATHAGENT_LLM_TOTAL_TIMEOUT_S": "0.15" if heartbeat else "10"}
+    client = LLMClient(OPENAI_COMPATIBLE, transport, env)
+    started = time.monotonic()
+    with pytest.raises(LLMError) as error:
+        list(client.stream(request(), lambda: not heartbeat and time.monotonic() - started > 0.15))
+    assert error.value.code == (LLMErrorCode.NETWORK if heartbeat else LLMErrorCode.CANCELED)
+    assert closed and time.monotonic() - started < 1

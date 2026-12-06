@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import time
 from collections.abc import Callable, Iterator, Mapping
@@ -34,7 +35,7 @@ def _positive_float(raw: str | None, default: float) -> float:
         value = float(raw.strip())
     except (TypeError, ValueError):
         return default
-    return value if value > 0 else default
+    return value if math.isfinite(value) and value > 0 else default
 
 
 def _headers(profile: ProviderProfile, api_key: str) -> dict[str, str]:
@@ -142,6 +143,20 @@ class LLMClient:
 
         attempt = 0
         started = time.monotonic()
+
+        def check_budget() -> None:
+            if time.monotonic() - started > self._total_budget:
+                raise LLMError(
+                    LLMErrorCode.NETWORK,
+                    f"stream exceeded {self._total_budget:.0f}s budget",
+                    user_message="这次回答太久还没结束，已经先停下了。可以再点一次，或者换一个更快的模型。",
+                    retry=False,
+                )
+
+        def stopped_or_expired() -> bool:
+            check_budget()
+            return should_stop is not None and should_stop()
+
         while True:
             emitted = False
             try:
@@ -150,20 +165,11 @@ class LLMClient:
                     headers,
                     payload,
                     timeout_s=max(request.timeout_s, STREAM_IDLE_TIMEOUT),
-                    should_stop=should_stop,
+                    should_stop=stopped_or_expired,
                 )
                 for chunk in builder.parse_stream(lines):
                     emitted = True
-                    if time.monotonic() - started > self._total_budget:
-                        raise LLMError(
-                            LLMErrorCode.NETWORK,
-                            f"stream exceeded {self._total_budget:.0f}s budget",
-                            user_message=(
-                                "这次回答太久还没结束，已经先停下了。"
-                                "可以再点一次，或者换一个更快的模型。"
-                            ),
-                            retry=False,
-                        )
+                    check_budget()
                     yield chunk
                 return
             except LLMError as exc:
@@ -188,7 +194,7 @@ class LLMClient:
                         retry=False,
                     ) from exc
                 delay = exc.retry_after if exc.retry_after is not None else retry_delay(attempt)
-                self.transport.wait(delay, should_stop)
+                self.transport.wait(delay, stopped_or_expired)
                 attempt += 1
 
     def _thinking_extra(self) -> dict[str, Any] | None:

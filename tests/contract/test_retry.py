@@ -103,11 +103,11 @@ def test_transport_wait_checks_stop_immediately():
 
 def test_stream_headers_are_never_logged_in_errors():
     client, transport, calls = client_with(
-        [(401, '{"error":"bad key sk-live-abcdef0123456789"}', {})]
+        [(401, '{"error":"bad key sk-fake-fixture-value3210"}', {})]
     )
     with pytest.raises(LLMError) as info:
         list(client.stream(request()))
-    assert "sk-live-abcdef0123456789" not in info.value.detail
+    assert "sk-fake-fixture-value3210" not in info.value.detail
 
 
 def test_connect_timeout_is_ten_seconds() -> None:

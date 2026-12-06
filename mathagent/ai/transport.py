@@ -7,9 +7,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import random
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
 from typing import Any
@@ -41,13 +42,14 @@ def retry_delay(attempt: int) -> float:
 class Transport:
     client: httpx.Client | None = None
     sleep: Callable[[float], None] = time.sleep
-    _client: httpx.Client = field(init=False, repr=False)
+    _client: httpx.Client | None = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        self._client = self.client or httpx.Client(follow_redirects=False)
+        self._client = self.client
 
     def close(self) -> None:
-        self._client.close()
+        if self._client is not None:
+            self._client.close()
 
     def wait(
         self,
@@ -75,6 +77,20 @@ class Transport:
         should_stop: Callable[[], bool] | None = None,
     ) -> Iterator[str]:
         try:
+            if self._client is None:
+                # 每个同步工作线程拥有自己的事件循环，取消只影响本次 HTTP 请求。
+                with asyncio.Runner() as runner:
+                    lines = _network_lines(url, headers, payload, timeout_s)
+                    try:
+                        while True:
+                            line = runner.run(_next_line(lines, should_stop))
+                            if line is None:
+                                return
+                            if line:
+                                yield line
+                    finally:
+                        runner.run(lines.aclose())
+
             with self._client.stream(
                 "POST",
                 url,
@@ -104,6 +120,39 @@ class Transport:
                 str(exc),
                 retry=not _is_connect_failure(exc),
             ) from exc
+
+
+async def _network_lines(
+    url: str, headers: Mapping[str, str], payload: Mapping[str, Any], timeout_s: float
+) -> AsyncGenerator[str, None]:
+    async with (
+        httpx.AsyncClient(follow_redirects=False) as client,
+        client.stream(
+            "POST", url, headers=dict(headers), json=dict(payload), timeout=_timeout(timeout_s)
+        ) as response,
+    ):
+        if response.status_code >= 400:
+            await response.aread()
+            raise _error_from_response(response)
+        async for line in response.aiter_lines():
+            yield line
+
+
+async def _next_line(
+    lines: AsyncIterator[str], should_stop: Callable[[], bool] | None
+) -> str | None:
+    read = asyncio.ensure_future(anext(lines, None))
+    try:
+        while True:
+            done, _ = await asyncio.wait((read,), timeout=WAIT_STEP)
+            if should_stop is not None and should_stop():
+                raise LLMError(LLMErrorCode.CANCELED, "stopped by user")
+            if done:
+                return read.result()
+    finally:
+        if not read.done():
+            read.cancel()
+        await asyncio.gather(read, return_exceptions=True)
 
 
 def _is_connect_failure(exc: httpx.HTTPError) -> bool:

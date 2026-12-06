@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
 from mathagent.core.contracts import ImportSpec
 from mathagent.services.csv_import import (
     PREVIEW_ROWS,
@@ -169,7 +168,9 @@ def test_missing_file(tmp_path: Path) -> None:
 
 def test_blank_lines_skipped(tmp_path: Path) -> None:
     p = tmp_path / "blanks.csv"
-    p.write_text("产品,每批利润,每批机时,最多能卖几批\n甲,3,1,2\n\n   ,,,\n乙,2,1,3\n", encoding="utf-8")
+    p.write_text(
+        "产品,每批利润,每批机时,最多能卖几批\n甲,3,1,2\n\n   ,,,\n乙,2,1,3\n", encoding="utf-8"
+    )
     table = read_table(p, spec())
     assert len(table.rows) == 2
     assert table.rows[1].data_row == 2  # 空白行不占数据行号

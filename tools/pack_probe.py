@@ -26,7 +26,7 @@ def main() -> int:
     print("keyring backend", backend_name())
 
     store = KeyringStore()
-    store.set("pack-probe", "sk-probe-0123456789abcdef")
+    store.set("pack-probe", "sk-fake-fixture-value3210")
     got = store.get("pack-probe") or ""
     print("roundtrip", mask_key(got) if got else "none")
     store.delete("pack-probe")

@@ -198,20 +198,20 @@ def case_normal() -> bool:
 
 def case_truncated() -> bool:
     server, base = _serve(truncated_script)
+    parts: list[str] = []
+    interrupted = False
     try:
-        client = _client(base + "/messages")
-        request = _request()
-        try:
-            chunks = list(client.stream(request))
-        except LLMError as exc:
-            print(f"FAIL 断流没有被当成正常结束，而是抛了 {exc.code.value}")
-            return False
+        for chunk in _client(base + "/messages").stream(_request()):
+            if chunk.kind is ChunkKind.TEXT_DELTA:
+                parts.append(chunk.text)
+    except LLMError as error:
+        interrupted = error.code is LLMErrorCode.PROTOCOL
     finally:
         server.shutdown()
-    text = "".join(c.text for c in chunks if c.kind is ChunkKind.TEXT_DELTA)
-    ok = text == "甲可以再做"
+    text = "".join(parts)
+    ok = interrupted and text == "甲可以再做"
     print(f"断流：留下 {text!r}")
-    print("PASS 断流保留半句" if ok else "FAIL 断流丢了已收到的文字")
+    print("PASS 断流保留半句且报告中断" if ok else "FAIL 断流状态或部分正文错误")
     return ok
 
 

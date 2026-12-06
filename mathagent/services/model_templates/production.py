@@ -60,7 +60,11 @@ def build_problem(
     total_hours 由用户在 B 的模型页填写（改 4 为 3 即第二道题）。
     fixed_income 是目标常数项（万元），默认 0。
     """
-    issues: list[FieldIssue] = list(table.issues)
+    issues: list[FieldIssue] = [
+        issue
+        for issue in table.issues
+        if not (spec.missing_policy == "skip_row" and issue.kind == "missing_value")
+    ]
 
     col_index: dict[str, int] = {}
     col_names: dict[str, str] = {}
@@ -72,7 +76,10 @@ def build_problem(
         else:
             issues.append(
                 FieldIssue(
-                    row=1, column=col_name, message=f"缺少必需的列『{col_name}』", kind="missing_column"
+                    row=1,
+                    column=col_name,
+                    message=f"缺少必需的列『{col_name}』",
+                    kind="missing_column",
                 )
             )
     if issues:
@@ -126,7 +133,9 @@ def build_problem(
                 values[role] = value
         if len(values) == 3:
             seen_products[product] = row.data_row
-            products.append((product, values[ROLE_PROFIT], values[ROLE_HOURS], values[ROLE_MAX_BATCHES]))
+            products.append(
+                (product, values[ROLE_PROFIT], values[ROLE_HOURS], values[ROLE_MAX_BATCHES])
+            )
 
     if issues:
         raise ModelBuildError(tuple(issues))
@@ -157,4 +166,6 @@ def build_problem(
         f"固定收入 {fixed_income} {units.WAN_YUAN} 计入目标常数项",
         "变量上界来自『最多能卖几批』列；允许连续（半批）产量",
     )
-    return Problem(name=name, variables=variables, objective=objective, constraints=(capacity,), notes=notes)
+    return Problem(
+        name=name, variables=variables, objective=objective, constraints=(capacity,), notes=notes
+    )

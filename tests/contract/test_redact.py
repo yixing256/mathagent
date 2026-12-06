@@ -2,7 +2,7 @@
 
 from mathagent.ai.redact import mask_key, redact, redact_mapping
 
-KEY = "sk-live-9f8e7d6c5b4a3210"
+KEY = "sk-fake-fixture-value3210"
 PHONE = "13812345678"
 
 

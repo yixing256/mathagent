@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
-import threading
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Final
+
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
 
 from mathagent.core.contracts import (
     TERMINAL_TASK_STATES,
@@ -30,6 +37,7 @@ from mathagent.services.model_codec import (
     AnySolution,
     Model,
     ModelCodecError,
+    ModelInput,
     decode_model,
     decode_options,
     decode_solution,
@@ -41,6 +49,7 @@ from mathagent.services.model_codec import (
 PROJECT_SCHEMA_VERSION: Final[int] = 1
 MANIFEST_FILENAME: Final[str] = "manifest.json"
 RUNS_DIRECTORY: Final[str] = "runs"
+PROJECT_LOCK_FILENAME: Final[str] = ".mathagent.lock"
 PROJECT_KIND: Final[str] = "mathagent.project"
 RUN_RECORD_KIND: Final[str] = "mathagent.run_record"
 
@@ -59,6 +68,30 @@ class ProjectExistsError(ProjectStoreError, FileExistsError):
 
 class RunExistsError(ProjectStoreError, FileExistsError):
     """Raised when a run identifier has already been stored."""
+
+
+@contextmanager
+def _project_lock(directory: Path, *, write: bool) -> Iterator[None]:
+    # Keep the lock file in place. Replacing it would let two handles lock
+    # different files while they update the same manifest or run record.
+    path = directory / PROJECT_LOCK_FILENAME
+    try:
+        handle = path.open("a+b" if write else "rb")
+    except FileNotFoundError:
+        if write:
+            raise
+        # Existing read-only projects predate the lock file. Their records
+        # are published atomically and can be opened without creating files.
+        yield
+        return
+    with handle:
+        handle.seek(0)
+        if sys.platform == "win32":
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK if write else msvcrt.LK_RLCK, 1)
+        else:
+            fcntl.flock(handle, fcntl.LOCK_EX if write else fcntl.LOCK_SH)
+        # Closing the handle releases the lock, including on exceptions.
+        yield
 
 
 def _required_text(payload: JsonObject, key: str, *, field: str) -> str:
@@ -215,8 +248,18 @@ def run_record_from_payload(value: object) -> RunRecord:
     )
 
 
+def _read_manifest(directory: Path) -> ProjectManifest:
+    path = directory / MANIFEST_FILENAME
+    try:
+        return manifest_from_payload(read_json_object(path))
+    except ProjectFormatError:
+        raise
+    except (JsonFormatError, OSError, ValueError) as error:
+        raise ProjectFormatError(f"工程清单无效: {path}: {error}") from error
+
+
 class ProjectStore:
-    """One project directory with a mutable manifest and immutable run records."""
+    """Project history with immutable solver snapshots and appended explanations."""
 
     def __init__(
         self,
@@ -225,10 +268,15 @@ class ProjectStore:
         *,
         manifest_replacer: ReplaceFile = replace_file,
     ) -> None:
-        self._directory = directory
-        self._manifest = manifest
+        self._directory = directory.resolve()
+        self._project_id = manifest.project_id
         self._manifest_replacer = manifest_replacer
-        self._lock = threading.RLock()
+
+    def _read_current_manifest(self) -> ProjectManifest:
+        manifest = _read_manifest(self._directory)
+        if manifest.project_id != self._project_id:
+            raise ProjectStoreError("工程目录中的项目已被替换，请重新打开")
+        return manifest
 
     @classmethod
     def create(
@@ -260,16 +308,17 @@ class ProjectStore:
             updated_at=created_at,
         )
         manifest_path = project_dir / MANIFEST_FILENAME
-        try:
-            atomic_write_json(
-                manifest_path,
-                manifest_to_payload(manifest),
-                replacer=manifest_replacer,
-                overwrite=False,
-            )
-        except FileExistsError as error:
-            raise ProjectExistsError(f"工程已存在: {manifest_path}") from error
-        (project_dir / RUNS_DIRECTORY).mkdir(exist_ok=True)
+        with _project_lock(project_dir, write=True):
+            try:
+                atomic_write_json(
+                    manifest_path,
+                    manifest_to_payload(manifest),
+                    replacer=manifest_replacer,
+                    overwrite=False,
+                )
+            except FileExistsError as error:
+                raise ProjectExistsError(f"工程已存在: {manifest_path}") from error
+            (project_dir / RUNS_DIRECTORY).mkdir(exist_ok=True)
         return cls(
             project_dir,
             manifest,
@@ -288,14 +337,8 @@ class ProjectStore:
         manifest_path = project_dir / MANIFEST_FILENAME
         if not manifest_path.is_file():
             raise ProjectFormatError(f"工程清单不存在: {manifest_path}")
-        try:
-            manifest = manifest_from_payload(read_json_object(manifest_path))
-        except ProjectFormatError:
-            raise
-        except (JsonFormatError, OSError, ValueError) as format_error:
-            raise ProjectFormatError(
-                f"工程清单无效: {manifest_path}: {format_error}"
-            ) from format_error
+        with _project_lock(project_dir, write=False):
+            manifest = _read_manifest(project_dir)
         return cls(
             project_dir,
             manifest,
@@ -308,8 +351,8 @@ class ProjectStore:
 
     @property
     def manifest(self) -> ProjectManifest:
-        with self._lock:
-            return self._manifest
+        with _project_lock(self._directory, write=False):
+            return self._read_current_manifest()
 
     @property
     def run_ids(self) -> tuple[str, ...]:
@@ -322,7 +365,7 @@ class ProjectStore:
 
     def save_run(
         self,
-        problem: Model,
+        problem: ModelInput,
         solution: AnySolution | None,
         *,
         task_id: str,
@@ -359,8 +402,9 @@ class ProjectStore:
             input_snapshot=input_snapshot,
             error=error,
         )
-        with self._lock:
-            if chosen_run_id in self._manifest.run_ids:
+        with _project_lock(self._directory, write=True):
+            manifest = self._read_current_manifest()
+            if chosen_run_id in manifest.run_ids:
                 raise RunExistsError(f"运行已存在: {chosen_run_id}")
             run_path = self.run_path(chosen_run_id)
             try:
@@ -373,7 +417,7 @@ class ProjectStore:
                 raise RunExistsError(f"运行已存在: {chosen_run_id}") from caught
 
             expose = task_state is TaskState.SUCCEEDED if make_current is None else make_current
-            updated = self._manifest.with_run(chosen_run_id, make_current=expose)
+            updated = manifest.with_run(chosen_run_id, make_current=expose)
             try:
                 self._write_manifest(updated)
             except BaseException as manifest_error:
@@ -384,16 +428,17 @@ class ProjectStore:
                         f"清单写入失败后未能删除孤儿运行文件 {run_path}: " f"{cleanup_error}"
                     )
                 raise
-            self._manifest = updated
         return record
 
     def load_run(self, run_id: str) -> RunRecord:
         """Load one run listed by the current manifest."""
-        safe_identifier(run_id, field="run_id")
-        with self._lock:
-            if run_id not in self._manifest.run_ids:
-                raise KeyError(f"工程中没有该运行: {run_id}")
+        with _project_lock(self._directory, write=False):
+            return self._read_run(run_id)
+
+    def _read_run(self, run_id: str) -> RunRecord:
         run_path = self.run_path(run_id)
+        if run_id not in self._read_current_manifest().run_ids:
+            raise KeyError(f"工程中没有该运行: {run_id}")
         try:
             record = run_record_from_payload(read_json_object(run_path))
         except ProjectFormatError:
@@ -403,6 +448,15 @@ class ProjectStore:
         if record.run_id != run_id:
             raise ProjectFormatError(f"运行文件名与记录 ID 不一致: {run_id} != {record.run_id}")
         return record
+
+    def append_explanation(self, run_id: str, explanation: JsonObject) -> RunRecord:
+        """Atomically append one explanation without changing the solver snapshot."""
+        if explanation.get("run_id") != run_id:
+            raise ValueError("解释的 run_id 与运行记录不匹配")
+        with _project_lock(self._directory, write=True):
+            record = self._read_run(run_id).with_explanation(explanation)
+            atomic_write_json(self.run_path(run_id), run_record_to_payload(record))
+            return record
 
     def load_problem(self, run_id: str) -> Model:
         record = self.load_run(run_id)
@@ -442,10 +496,9 @@ class ProjectStore:
     def set_current_run(self, run_id: str) -> ProjectManifest:
         """Move the read-only current pointer without rewriting old runs."""
         safe_identifier(run_id, field="run_id")
-        with self._lock:
-            updated = self._manifest.with_current_run(run_id)
+        with _project_lock(self._directory, write=True):
+            updated = self._read_current_manifest().with_current_run(run_id)
             self._write_manifest(updated)
-            self._manifest = updated
             return updated
 
     def verify_runs(self) -> tuple[RunRecord, ...]:

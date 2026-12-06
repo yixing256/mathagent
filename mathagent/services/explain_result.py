@@ -9,12 +9,16 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from ..ai.client import LLMClient
 from ..ai.contracts import Capability, ChunkKind, FinishReason, LLMRequest, Message, Usage
 from ..ai.errors import LLMError, LLMErrorCode
 from ..ai.profiles import capabilities_for
+from .solution_view import run_from_record
+
+if TYPE_CHECKING:
+    from .project_store import ProjectStore
 
 DEFAULT_SYSTEM = (
     "你是数学建模助手的解释员。只根据用户给出的计算结果，用中文解释这个结果，"
@@ -38,6 +42,11 @@ STATUS_TEXT = {
     "numerical_failure": "数值上算不下去",
     "invalid_input": "题目数据有问题",
     "error": "求解出错",
+    "local_converged": "局部一阶收敛",
+    "fitted": "已完成拟合",
+    "canceled": "计算已取消，没有求解结果",
+    "failed": "后台计算失败，没有求解结果",
+    "timed_out": "计算超时终止，没有求解结果",
 }
 
 _REQUIRED_FIELDS = ("run_id", "status")
@@ -134,9 +143,11 @@ def _constraint_line(item: Mapping[str, Any]) -> str:
     text = item.get("text")
     text = text.strip() if isinstance(text, str) and text.strip() else "某个约束"
     slack = item.get("slack")
+    if item.get("residual") is not None:
+        return f"{text}（等式残差 {_num(item['residual'])}{_unit(item)}）"
     if slack is None:
         return f"{text}（剩余量没有给出）"
-    return f"{text}（剩余 {_num(slack)}）"
+    return f"{text}（剩余 {_num(slack)}{_unit(item)}）"
 
 
 def _listing(items: list[str], limit: int) -> str:
@@ -162,6 +173,8 @@ def summary_line(run: RunView | Mapping[str, Any]) -> str:
         )
     status = str(_field(run, "status"))
     outcome_text = STATUS_TEXT.get(status) or f"求解状态是 {status}（这个状态 D 还不认识）"
+    if status == "limit_reached" and _field(run, "has_incumbent"):
+        outcome_text = "已达限，有经验证的可行方案，最优性尚未证明"
     pieces = [f"这次计算的目标是{_goal_text(run)}，{outcome_text}。"]
     variables = _variables_of(run)
     if variables:
@@ -176,6 +189,9 @@ def summary_line(run: RunView | Mapping[str, Any]) -> str:
     limits = [_constraint_line(c) for c in constraints if isinstance(c, Mapping)]
     if limits:
         pieces.append("约束情况：" + _listing(limits, 6) + "。")
+    details = _field(run, "details")
+    if isinstance(details, list) and details:
+        pieces.append("；".join(str(detail) for detail in details) + "。")
     return "".join(pieces)
 
 
@@ -281,6 +297,12 @@ class ExplainService:
     ) -> ExplainOutcome:
         try:
             req = request or self.build_request(run)
+            if not req.run_id or req.run_id != str(_field(run, "run_id", "")):
+                raise LLMError(
+                    LLMErrorCode.INVALID_REQUEST,
+                    "preview run_id differs from selected run",
+                    user_message="已预览的内容属于另一次计算，请重新预览当前结果。",
+                )
         except LLMError as exc:
             # 连请求都拼不出来（比如结果是空的）：给界面一个可显示的结论，不留记录。
             return ExplainOutcome("error", "", exc.user_message, exc.code.value, {}, None, None)
@@ -322,6 +344,25 @@ class ExplainService:
             message, code = _empty_answer_hint(finish)
             outcome = ExplainOutcome("error", "", message, code, _usage_dict(usage))
         return self._persist(run, req, outcome)
+
+    def explain_saved_run(
+        self,
+        store: ProjectStore,
+        run_id: str,
+        request: LLMRequest | None = None,
+        should_stop: Callable[[], bool] | None = None,
+        on_delta: Callable[[str], None] | None = None,
+    ) -> ExplainOutcome:
+        """发送所选运行的摘要，把回复或中断记录追加到同一运行。
+
+        预览时调用 build_request(run_from_record(store.load_run(run_id)))。
+        工程读写失败时抛出存储异常，调用方据此提示用户保存失败。
+        """
+        view = run_from_record(store.load_run(run_id))
+        outcome = self.explain(view, request, should_stop, on_delta)
+        if outcome.record is not None:
+            store.append_explanation(run_id, outcome.record)
+        return outcome
 
     def _persist(
         self, run: RunView | MutableMapping[str, Any], req: LLMRequest, outcome: ExplainOutcome

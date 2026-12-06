@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from enum import Enum
 
+from .redact import redact
+
 
 class LLMErrorCode(str, Enum):
     AUTH = "auth"
@@ -79,10 +81,10 @@ class LLMError(Exception):
         self.code = code
         self._retry = retry
         self.retry_after = retry_after
-        self.detail = detail
+        self.detail = redact(detail)
         self.status = status
         self.user_message = user_message or _USER_MESSAGES[code]
-        super().__init__(detail or self.user_message)
+        super().__init__(self.detail or self.user_message)
 
     @property
     def retryable(self) -> bool:

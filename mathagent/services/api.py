@@ -14,7 +14,7 @@ from ..ai.errors import LLMError, LLMErrorCode
 from ..ai.profiles import ANTHROPIC_COMPATIBLE, OPENAI_COMPATIBLE
 from ..ai.secure_store import ChainStore, KeyringStore, MemoryStore, SecretStore
 from .explain_result import DEFAULT_SYSTEM, ExplainOutcome, ExplainService, summary_line
-from .solution_view import run_from_solution
+from .solution_view import run_from_record, run_from_solution
 
 #: 契约版本。字段或文案有破坏性改动时才加一，参考 docs/d-b-contract.md 的冻结说明。
 AI_API_VERSION = "1.0"
@@ -29,6 +29,7 @@ __all__ = [
     "MemoryStore",
     "SecretStore",
     "build_client",
+    "run_from_record",
     "run_from_solution",
     "summary_line",
 ]

@@ -14,7 +14,13 @@ from mathagent.core.mip_types import MixedIntegerSolution
 from mathagent.core.nonlinear_types import NonlinearSolution
 from mathagent.services._jsonio import atomic_write_json, atomic_write_text, dumps
 from mathagent.services.model_codec import decode_solution
-from mathagent.services.project_store import ProjectStore, run_record_to_payload
+from mathagent.services.project_store import (
+    MANIFEST_FILENAME,
+    PROJECT_LOCK_FILENAME,
+    RUNS_DIRECTORY,
+    ProjectStore,
+    run_record_to_payload,
+)
 
 ExportFormat = Literal["json", "csv"]
 CSV_HEADERS: Final[tuple[str, ...]] = ("section", "item", "value", "unit", "detail")
@@ -278,11 +284,9 @@ def _fit_rows(
     rows.extend(_metrics_rows(solution.metrics))
     predictions = None if solution.predictions is None else solution.predictions.tolist()
     residuals = None if solution.residuals is None else solution.residuals.tolist()
-    sample_count = max(
-        len(predictions or ()),
-        len(residuals or ()),
-        len(solution.sample_indices),
-    )
+    # Predictions and residuals cover every original row, including rows
+    # with zero weight. sample_indices describes only the rows used to fit.
+    sample_count = max(len(predictions or ()), len(residuals or ()))
     for position in range(sample_count):
         prediction = (
             predictions[position]
@@ -292,15 +296,10 @@ def _fit_rows(
         residual = (
             residuals[position] if residuals is not None and position < len(residuals) else None
         )
-        sample_index = (
-            solution.sample_indices[position]
-            if position < len(solution.sample_indices)
-            else position
-        )
         rows.append(
             (
                 "fit_sample",
-                str(sample_index),
+                str(position),
                 _number_text(prediction),
                 "",
                 _detail({"residual": residual}),
@@ -337,6 +336,17 @@ def _csv_rows(record: RunRecord) -> list[tuple[str, str, str, str, str]]:
     return rows
 
 
+def _export_target(store: ProjectStore, destination: str | Path) -> Path:
+    target = Path(destination)
+    resolved = target.resolve()
+    protected_files = (store.directory / MANIFEST_FILENAME, store.directory / PROJECT_LOCK_FILENAME)
+    if any(resolved == path.resolve() for path in protected_files) or resolved.is_relative_to(
+        (store.directory / RUNS_DIRECTORY).resolve()
+    ):
+        raise ExportError("导出位置是工程内部记录，请选择其他文件")
+    return target
+
+
 def export_run_json(
     store: ProjectStore,
     run_id: str,
@@ -344,7 +354,7 @@ def export_run_json(
 ) -> Path:
     """Export the complete versioned record for exactly one run."""
     record = store.load_run(run_id)
-    target = Path(destination)
+    target = _export_target(store, destination)
     atomic_write_json(target, run_record_to_payload(record))
     return target
 
@@ -356,7 +366,7 @@ def export_run_csv(
 ) -> Path:
     """Export a stable, UTF-8 CSV for exactly one run."""
     record = store.load_run(run_id)
-    target = Path(destination)
+    target = _export_target(store, destination)
     buffer = io.StringIO(newline="")
     writer = csv.writer(buffer, lineterminator="\n")
     writer.writerow(CSV_HEADERS)

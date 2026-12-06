@@ -1,33 +1,33 @@
 """Smooth constrained local optimization, verified in the original coordinates."""
 
 from __future__ import annotations
+
 from dataclasses import replace
 from time import perf_counter
+
 import numpy as np
 import scipy  # type: ignore[import-untyped]  # approved wheel has no typing marker
-from scipy.optimize import Bounds, minimize, lsq_linear  # type: ignore[import-untyped]
-from mathagent.core.lp_types import FloatArray, Diagnostic, Issue, Metrics, SolveOptions
+from scipy.optimize import Bounds, lsq_linear, minimize  # type: ignore[import-untyped]
+
+from mathagent.core.lp_types import Diagnostic, FloatArray, Issue, Metrics, SolveOptions
 from mathagent.core.nonlinear_types import (
-    NonlinearProblem,
     NonlinearOptions,
+    NonlinearProblem,
     NonlinearSolution,
 )
-from ._model_data import deadline, tick, vector, bounds, ModelError, formula_issue
+
+from ._model_data import ModelError, bounds, deadline, formula_issue, tick, vector
 from .formula import Formula, FormulaError
 
 
-def solve_nonlinear(
-    p: NonlinearProblem, options: SolveOptions | None = None
-) -> NonlinearSolution:
+def solve_nonlinear(p: NonlinearProblem, options: SolveOptions | None = None) -> NonlinearSolution:
     start = perf_counter()
     metrics = Metrics(method="SLSQP", backend_version=scipy.__version__)
     field = "objective"
     solving = False
     try:
         end = deadline(options)
-        config = (
-            options if isinstance(options, NonlinearOptions) else NonlinearOptions()
-        )
+        config = options if isinstance(options, NonlinearOptions) else NonlinearOptions()
         if (
             not isinstance(config.max_iterations, int)
             or config.max_iterations < 1
@@ -209,9 +209,7 @@ def solve_nonlinear(
         error = float(np.max(np.abs(residual), initial=0.0))
         tick(end)
         metrics = replace(metrics, verify_seconds=perf_counter() - check)
-        if not np.isfinite(error) or error > 1e-5 * (
-            1 + np.max(np.abs(g), initial=0.0)
-        ):
+        if not np.isfinite(error) or error > 1e-5 * (1 + np.max(np.abs(g), initial=0.0)):
             return NonlinearSolution(
                 "numerical_failure",
                 metrics,
