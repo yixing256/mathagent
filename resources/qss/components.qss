@@ -1,0 +1,117 @@
+/* ==========================================================================
+ * MathAgent 工作台 · 组件样式（唯一一份，浅色/深色共用）
+ * 所有颜色、字号、圆角均来自 tokens.qss 的占位符，由
+ * services/resources.py::load_stylesheet(theme) 注入后交给 Qt。
+ * ❌ 禁止在此写死颜色、禁止出现第二套主题副本、禁止用 margin 拼布局。
+ * 页面级覆盖只允许 #objectName 选择器；布局一律用 QLayout。
+ * ========================================================================== */
+
+QMainWindow, QWidget#workbenchRoot { background: @bg@; color: @ink@; font-family: @font_family@; font-size: @fs_base@; }
+
+/* ---------- 顶栏：蓝紫渐变横幅 ---------- */
+QFrame#topBar { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 @grad_start@, stop:1 @grad_end@); border: none; }
+QLabel#brandLabel { color: @on_brand@; font-size: 17px; font-weight: 800; letter-spacing: 0.3px; }
+QLabel#brandSubtitle { color: @on_brand@; font-size: @fs_small@; }
+QLabel#chip { color: @on_brand@; background: @top_chip_bg@; border: 1px solid @top_chip_border@; border-radius: @radius_pill@; padding: 4px 13px; font-size: @fs_small@; font-weight: 600; }
+QPushButton#toolbarButton { color: @on_brand@; background: @top_btn_bg@; border: 1px solid @top_chip_border@; border-radius: @radius_ctrl@; padding: 8px 15px; }
+QPushButton#toolbarButton:hover { background: @top_btn_hover@; }
+QPushButton#primaryButton { color: @brand_ink@; background: @on_brand@; border: 1px solid @on_brand@; border-radius: @radius_ctrl@; padding: 8px 15px; font-weight: 700; }
+QPushButton#primaryButton:hover { background: @chip@; }
+QComboBox#toolbarSelect { color: @on_brand@; background: @top_btn_bg@; border: 1px solid @top_chip_border@; border-radius: @radius_ctrl@; padding: 7px 12px; }
+QComboBox#toolbarSelect:hover { background: @top_btn_hover@; }
+QComboBox#toolbarSelect::drop-down { border: none; width: 18px; }
+QComboBox#toolbarSelect QAbstractItemView { background: @panel@; color: @ink@; border: 1px solid @line@; selection-background-color: @brand@; selection-color: @on_brand@; }
+
+/* ---------- 左侧导航：竖直页签 ---------- */
+QScrollArea#navScroll { background: transparent; border: none; }
+QFrame#sideNav { background: @panel@; border: 1px solid @line@; border-radius: @radius_card@; }
+QLabel#navTitle { color: @muted@; font-size: 11px; font-weight: 700; letter-spacing: 1px; padding: 2px 6px 10px 6px; }
+QPushButton#navTab { text-align: left; padding: 10px 14px; border: 1px solid @line@; border-radius: @tab_radius@; background: @panel@; color: @ink@; font-size: 13px; }
+QPushButton#navTab:hover { border-color: @brand@; }
+QPushButton#navTab:checked { color: @on_brand@; background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 @grad_start@, stop:1 @grad_end@); border-color: transparent; font-weight: 700; }
+QPushButton#navTab:disabled { color: @muted@; background: @head@; }
+
+/* ---------- 卡片 ---------- */
+QFrame#card { background: @panel@; border: 1px solid @line@; border-radius: @radius_card@; }
+QFrame#cardAccent { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 @grad_start@, stop:1 @grad_end@); border: none; }
+QLabel#cardTitle { color: @ink@; font-size: @fs_title@; font-weight: 700; letter-spacing: 0.2px; }
+QLabel#hint { color: @muted@; font-size: @fs_small@; }
+QLabel#sectionTitle { color: @brand_ink@; font-size: 13px; font-weight: 700; }
+QFrame#guide { background: @brand_tint@; border: 1px solid @line@; border-radius: 12px; }
+QFrame#plainSummary { background: @ok_tint@; border: 1px solid @line@; border-radius: 12px; }
+QLabel#summaryValue { color: @brand_ink@; font-size: 20px; font-weight: 800; }
+
+/* ---------- KPI / 状态胶囊 ---------- */
+QFrame#kpiCard { background: @chip@; border: 1px solid @line@; border-radius: 12px; }
+QLabel#kpiValue { color: @ink@; font-size: 22px; font-weight: 800; }
+QLabel#kpiLabel { color: @muted@; font-size: @fs_small@; }
+QLabel#statusPill { color: @ink@; background: @chip@; border: 1px solid @line@; border-radius: @radius_pill@; padding: 3px 12px; font-size: @fs_small@; }
+QLabel[state="ok"] { color: @ok@; }
+QLabel[state="warn"] { color: @warn@; }
+QLabel[state="bad"] { color: @bad@; }
+QFrame#okBanner { background: @ok_tint@; border: 1px solid @line@; border-radius: 12px; }
+QFrame#warnBanner { background: @warn_tint@; border: 1px solid @line@; border-radius: 12px; }
+QFrame#badBanner { background: @bad_tint@; border: 1px solid @line@; border-radius: 12px; }
+
+/* ---------- 表格 ---------- */
+QTableWidget, QTableView { background: @panel@; color: @ink@; gridline-color: @line@; border: 1px solid @line@; border-radius: @radius_ctrl@; font-size: 13px; }
+QTableWidget::item, QTableView::item { padding: 5px 8px; }
+QTableWidget::item:selected, QTableView::item:selected { background: @brand_tint@; color: @ink@; }
+QHeaderView::section { background: @head@; color: @muted@; border: none; border-bottom: 1px solid @line@; padding: 8px 10px; font-weight: 700; }
+QHeaderView::section:hover { color: @brand_ink@; }
+QTableCornerButton::section { background: @head@; border: none; }
+QTableWidget[invalid="true"] { background: @field_err_bg@; }
+
+/* ---------- 输入控件 ---------- */
+QLineEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QComboBox { background: @panel@; color: @ink@; border: 1px solid @line@; border-radius: 8px; padding: 7px 10px; selection-background-color: @brand@; selection-color: @on_brand@; font-size: 13px; }
+QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus { border-color: @brand@; }
+QLineEdit[invalid="true"], QPlainTextEdit[invalid="true"] { background: @field_err_bg@; border-color: @bad@; }
+QLineEdit:disabled, QPlainTextEdit:disabled, QComboBox:disabled { color: @muted@; background: @head@; }
+QComboBox::drop-down { border: none; width: 18px; }
+QComboBox QAbstractItemView { background: @panel@; color: @ink@; border: 1px solid @line@; selection-background-color: @brand@; selection-color: @on_brand@; }
+QCheckBox, QRadioButton { color: @ink@; spacing: 7px; font-size: 13px; }
+QCheckBox::indicator, QRadioButton::indicator { width: 16px; height: 16px; border: 1px solid @line@; background: @panel@; }
+QCheckBox::indicator { border-radius: 4px; }
+QRadioButton::indicator { border-radius: 8px; }
+QCheckBox::indicator:checked, QRadioButton::indicator:checked { background: @brand@; border-color: @brand@; }
+QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: @brand@; }
+
+/* ---------- 通用按钮 ---------- */
+QPushButton { background: @chip@; color: @ink@; border: 1px solid @line@; border-radius: @radius_ctrl@; padding: 8px 15px; font-size: 13px; }
+QPushButton:hover { border-color: @brand@; }
+QPushButton:pressed { background: @brand_tint@; }
+QPushButton:disabled { color: @muted@; background: @head@; border-color: @line@; }
+QPushButton#ghostButton { background: transparent; }
+QPushButton#dangerButton { color: @bad@; border-color: @bad@; background: @bad_tint@; }
+QPushButton#dangerButton:hover { background: @bad@; color: @on_brand@; }
+
+/* ---------- 滚动条 ---------- */
+QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }
+QScrollBar::handle:vertical { background: @line@; border-radius: 4px; min-height: 30px; }
+QScrollBar::handle:vertical:hover { background: @muted@; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar:horizontal { background: transparent; height: 8px; margin: 0; }
+QScrollBar::handle:horizontal { background: @line@; border-radius: 4px; min-width: 30px; }
+QScrollBar::handle:horizontal:hover { background: @muted@; }
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
+
+/* ---------- 启动模式浮层 ---------- */
+QDialog#modeGate { background: @gate_mask@; }
+QFrame#gateCard { background: @panel@; border: 2px solid @line@; border-radius: @radius_card@; }
+QFrame#gateCard:hover { border-color: @brand@; }
+QLabel#gateTitle { color: @brand_ink@; font-size: @fs_h1@; font-weight: 800; }
+QLabel#gateSub, QLabel#gateDesc { color: @muted@; font-size: 13px; }
+QLabel#gateIco { font-size: 30px; }
+QLabel#gateName { color: @ink@; font-size: 16px; font-weight: 700; }
+QLabel#gateFeat { color: @brand_ink@; background: @brand_tint@; border-radius: 8px; padding: 7px 10px; font-size: @fs_small@; }
+
+/* ---------- 状态栏 / 进度 ---------- */
+QStatusBar { background: @panel@; color: @muted@; border-top: 1px solid @line@; font-size: @fs_small@; }
+QProgressBar { background: @head@; color: @ink@; border: 1px solid @line@; border-radius: 8px; height: 10px; text-align: center; }
+QProgressBar::chunk { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 @grad_start@, stop:1 @grad_end@); border-radius: 7px; }
+
+/* ---------- 分组 / 容器 ---------- */
+QGroupBox { color: @ink@; border: 1px solid @line@; border-radius: @radius_card@; margin-top: 12px; padding-top: 16px; font-size: 13px; font-weight: 700; }
+QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 6px; color: @brand_ink@; }
+QSplitter::handle { background: @line@; }
+QStackedWidget#paneStack { background: transparent; border: none; }
