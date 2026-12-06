@@ -14,10 +14,18 @@ from PySide6.QtWidgets import QApplication
 from mathagent.app.main_window import MainWindow
 
 
-def main() -> int:
-    app = QApplication(sys.argv)
+def configure_application(app: QApplication) -> None:
+    """应用级配置（显式中文字体，10-role-ui.md §4）。
+
+    单独成函数便于冒烟测试在不进入事件循环的情况下验证字体设置。
+    """
     app.setApplicationName("MathAgent")
     app.setFont(QFont("Microsoft YaHei UI", 10))
+
+
+def main() -> int:
+    app = QApplication(sys.argv)
+    configure_application(app)
     window = MainWindow()
     window.show()
     return app.exec()

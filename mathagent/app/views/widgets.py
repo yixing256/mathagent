@@ -17,7 +17,9 @@ def repolish(widget: QWidget) -> None:
         return
     style.unpolish(widget)
     style.polish(widget)
-    widget.update()
+    # QTableWidget / QTreeWidget 等 QAbstractItemView 自带 update(index) 重载，
+    # 会遮蔽 QWidget.update()；显式走基类未绑定调用，避免 TypeError。
+    QWidget.update(widget)
 
 
 def set_property(widget: QWidget, name: str, value: object) -> None:
