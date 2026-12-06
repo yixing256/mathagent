@@ -115,6 +115,19 @@ class StylePackTests(unittest.TestCase):
         self.assertEqual(problem.rhs[0], 4.0)
         self.assertEqual(tuple(v.id for v in problem.variables), ("甲", "乙"))
 
+    def test_solve_numeric_baselines(self) -> None:
+        """排产基线：机时 4 → 10，机时 3 → 8（分工说明书签收口径）。"""
+        try:
+            from mathagent.services.solve_service import production_request, run_solve
+        except ImportError as exc:
+            self.skipTest(f"数值内核依赖不可用：{exc}")
+        best_4 = run_solve(production_request(4.0))
+        best_3 = run_solve(production_request(3.0))
+        self.assertEqual(best_4.solve_status, "optimal")
+        self.assertEqual(best_3.solve_status, "optimal")
+        self.assertAlmostEqual(best_4.objective, 10.0, places=6)
+        self.assertAlmostEqual(best_3.objective, 8.0, places=6)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

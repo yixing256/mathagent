@@ -15,6 +15,7 @@ pytest.importorskip("pytestqt", reason="未安装 pytest-qt，Qt 冒烟跳过（
 from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from mathagent.__main__ import configure_application  # noqa: E402
 from mathagent.app.main_window import MainWindow  # noqa: E402
 from mathagent.app.services_bridge import SolveBridge  # noqa: E402
 from mathagent.app.views.mode_gate import ModeGate  # noqa: E402
@@ -76,5 +77,25 @@ def test_bridge_discards_late_result(qtbot) -> None:  # type: ignore[no-untyped-
     assert emitted == [], "迟到的旧任务结果不得覆盖当前状态"
 
 
+def test_full_run_pipeline(qtbot, window, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """端到端：运行 → QRunnable 工作线程 → 数值内核 → 结果回填视图。"""
+    from mathagent.services.solve_service import production_request
+
+    monkeypatch.setattr(
+        window._model_view,
+        "to_request",
+        lambda: (production_request(4.0), None),
+    )
+    with qtbot.waitSignal(window._bridge.resultReady, timeout=20000) as blocker:
+        window._run()
+    task_id, solution = blocker.args
+    assert solution.solve_status == "optimal"
+    assert abs(solution.objective - 10.0) < 1e-6
+    assert window._results_view._solution is solution
+    assert window._vm.state == "done"
+
+
 def test_application_font_is_chinese(qapp) -> None:  # type: ignore[no-untyped-def]
+    # qapp 由 pytest-qt 创建，未走 main()；显式应用同一套配置后再断言。
+    configure_application(qapp)
     assert "YaHei" in QApplication.font().family()
