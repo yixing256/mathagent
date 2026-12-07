@@ -35,7 +35,7 @@ def _version_tuple(version: str) -> tuple[int, int, int, int]:
 
 APP_VERSION = _read_version()
 VERSION_PARTS = _version_tuple(APP_VERSION)
-ENTRY_SCRIPT = PROJECT_ROOT / "app" / "main_window.py"
+ENTRY_SCRIPT = PROJECT_ROOT / "packaging" / "entry.py"
 ICON_PATH = PROJECT_ROOT / "resources" / "icons" / "mathagent.ico"
 RESOURCE_PATH = PROJECT_ROOT / "resources"
 
@@ -56,6 +56,11 @@ for package in ("PySide6", "scipy", "numpy", "sklearn"):
     datas.extend(package_datas)
     binaries.extend(package_binaries)
     hiddenimports.extend(package_hiddenimports)
+
+binary_members = set(binaries)
+datas = list(dict.fromkeys(item for item in datas if item not in binary_members))
+binaries = list(dict.fromkeys(binaries))
+hiddenimports = list(dict.fromkeys(hiddenimports))
 
 EXCLUDES = [
     "tests",

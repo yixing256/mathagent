@@ -1,0 +1,91 @@
+/* ==========================================================================
+ * MathAgent 数字建模工作台 · 设计令牌（唯一配色 / 尺寸来源）
+ * --------------------------------------------------------------------------
+ * 来源：Web 工作台 index.html 的 :root / :root[data-theme="dark"] 变量块。
+ * 用法：本文件不直接 setStyleSheet；services/resources.py 解析下方 @tokens
+ *       段，把 components.qss 中的 @name@ 占位符替换后交给 Qt。
+ * 规则：主题切换只换 [light] / [dark] 段，组件样式绝不复制两份；
+ *       [common] 是与主题无关的字体、圆角、间距。
+ *       新增颜色必须同时在 light 与 dark 定义，键集合由 ui_smoke 校验。
+ * ========================================================================== */
+
+/* @tokens
+[common]
+font_family = "Microsoft YaHei UI", "Segoe UI", sans-serif
+font_mono = Consolas, "JetBrains Mono", monospace
+fs_base = 14px
+fs_small = 12px
+fs_title = 15px
+fs_h1 = 22px
+radius_card = 14px
+radius_ctrl = 10px
+radius_pill = 999px
+gap = 16px
+pad_card = 17px
+border_w = 1px
+accent_h = 3px
+tab_radius = 11px
+
+[light]
+bg = #eef1f6
+panel = #ffffff
+ink = #1f2733
+muted = #6b7686
+line = #e3e7ee
+grid = #eef1f6
+brand = #2f6df6
+brand_ink = #1b4fc4
+violet = #7a5bd6
+ok = #1a9e56
+warn = #d98416
+bad = #d33f3f
+chip = #eef2fb
+head = #f7f9fc
+on_brand = #ffffff
+grad_start = #2f6df6
+grad_end = #7a5bd6
+field_err_bg = #fff3f3
+brand_tint = rgba(47,109,246,20)
+ok_tint = rgba(26,158,86,25)
+warn_tint = rgba(217,132,22,25)
+bad_tint = rgba(211,63,63,25)
+top_chip_bg = rgba(255,255,255,41)
+top_chip_border = rgba(255,255,255,64)
+top_btn_bg = rgba(255,255,255,31)
+top_btn_hover = rgba(255,255,255,61)
+nav_active_shadow = rgba(47,109,246,89)
+gate_mask = rgba(15,23,34,140)
+
+[dark]
+bg = #0c1220
+panel = #161f31
+ink = #e6edf6
+muted = #9fb0c3
+line = #273449
+grid = #223047
+brand = #4d86ff
+brand_ink = #9dc0ff
+violet = #a184ff
+ok = #37c27a
+warn = #e7a53f
+bad = #f0685f
+chip = #1e2a40
+head = #1b2740
+on_brand = #ffffff
+grad_start = #1e3f8f
+grad_end = #5a3fae
+field_err_bg = rgba(240,104,95,30)
+brand_tint = rgba(77,134,255,26)
+ok_tint = rgba(55,194,122,25)
+warn_tint = rgba(231,165,63,25)
+bad_tint = rgba(240,104,95,25)
+top_chip_bg = rgba(255,255,255,41)
+top_chip_border = rgba(255,255,255,64)
+top_btn_bg = rgba(255,255,255,31)
+top_btn_hover = rgba(255,255,255,61)
+nav_active_shadow = rgba(77,134,255,89)
+gate_mask = rgba(4,8,16,180)
+@tokens-end */
+
+/* 令牌表结束。以下留白供后续按复盘结论加条目（见 docs/agents/README.md 3.5）。
+   禁止把颜色直接写进 components.qss，一律回到本文件加键。 */
