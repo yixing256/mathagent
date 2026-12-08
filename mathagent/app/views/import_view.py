@@ -1,28 +1,19 @@
-"""数据导入视图（B1 / C1）：编码、分隔符、前 8 行预览、完整校验。
-
-预览与完整读取共用同一份解析配置（ImportSpec 思路），只是校验范围不同：
-预览只保证已读行有效，第 9 行坏值必须由完整读取发现。
-文件 IO 在 FileBridge 的 QRunnable 工作线程执行，GUI 线程只接文本
-（00-base.md §6 / 10-role-ui.md §3）。
-"""
+"""从文件或粘贴内容预览排产表，完整校验成功后通知模型页。"""
 
 from __future__ import annotations
 
-import csv
-import io
-import math
-import re
-from dataclasses import dataclass
 from pathlib import Path
 
+from PySide6.QtCore import QSignalBlocker, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
+    QGridLayout,
+    QHBoxLayout,
     QHeaderView,
     QLabel,
     QPlainTextEdit,
     QPushButton,
-    QHBoxLayout,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -32,169 +23,174 @@ from PySide6.QtWidgets import (
 from mathagent.app.i18n import zh_CN as T
 from mathagent.app.services_bridge import FileBridge
 from mathagent.app.views.widgets import hint_row, make_card, section_title, set_property
+from mathagent.core.contracts import ImportSpec
+from mathagent.services.model_templates.production import DEFAULT_COLUMN_MAP, ProductionImport
 
-NUMERIC_HEADER = re.compile(
-    r"利润|机时|上限|成本|收益|值|数量|需求|供给|price|cost|weight|cap|limit", re.IGNORECASE
-)
-EXAMPLE_CSV = "产品,每批利润,每批机时,订单上限\n甲,3,1,2\n乙,2,1,3"
-
-
-@dataclass(frozen=True, slots=True)
-class ImportResult:
-    headers: tuple[str, ...]
-    rows: tuple[tuple[str, ...], ...]
-    issues: tuple[str, ...]
-    total: int
-
-
-def _finite(raw: str) -> bool:
-    try:
-        return math.isfinite(float(raw))
-    except ValueError:
-        return False
-
-
-def parse_csv(
-    text: str, delimiter: str = ",", *, check_all: bool = False, preview_rows: int = 8
-) -> ImportResult:
-    """纯内存解析；引号内分隔符由 csv 模块正确处理。"""
-    reader = csv.reader(io.StringIO(text), delimiter=delimiter)
-    lines = [row for row in reader if any(cell.strip() for cell in row)]
-    if not lines:
-        return ImportResult((), (), (T.IMPORT_EMPTY,), 0)
-    headers = tuple(header.strip() for header in lines[0])
-    data = lines[1:]
-    checked = data if check_all else data[:preview_rows]
-    issues: list[str] = []
-    for offset, row in enumerate(checked):
-        line_no = offset + 2
-        for col, header in enumerate(headers):
-            if not NUMERIC_HEADER.search(header):
-                continue
-            value = row[col] if col < len(row) else ""
-            if value.strip() and not _finite(value):
-                issues.append(
-                    T.IMPORT_BAD_CELL.format(
-                        row=line_no, col=col + 1, header=header, value=value
-                    )
-                )
-    shown = tuple(tuple(row) for row in data[:preview_rows])
-    return ImportResult(headers, shown, tuple(issues), len(data))
+EXAMPLE_CSV = "产品,每批利润,每批机时,最多能卖几批\n甲,3,1,2\n乙,2,1,3"
 
 
 class ImportView(QWidget):
-    """三态：空数据 / 预览成功 / 完整读取（含字段错误定位）。"""
+    modelReady = Signal(object)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self._path: Path | None = None
         self._bridge = FileBridge(self)
-        self._bridge.textReady.connect(self._on_text_ready)
+        self._bridge.resultReady.connect(self._render)
         self._bridge.failed.connect(self._on_failed)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(12)
         card, layout = make_card(T.IMPORT_TITLE, T.IMPORT_HINT)
-
+        settings = QHBoxLayout()
         self._encoding = QComboBox()
-        self._encoding.addItem("UTF-8")
-        self._encoding.addItem("GBK（中文 Excel）")
-        layout.addWidget(hint_row(T.IMPORT_ENCODING, self._encoding))
+        self._encoding.addItems(T.IMPORT_ENCODINGS)
         self._delimiter = QComboBox()
-        self._delimiter.addItem("逗号 ,")
-        self._delimiter.addItem("制表符 Tab")
-        self._delimiter.addItem("分号 ;")
-        layout.addWidget(hint_row(T.IMPORT_DELIMITER, self._delimiter))
+        self._delimiter.addItems(T.IMPORT_DELIMITERS)
+        self._policy = QComboBox()
+        self._policy.addItems(T.IMPORT_POLICIES)
+        for label, combo in (
+            (T.IMPORT_ENCODING, self._encoding),
+            (T.IMPORT_DELIMITER, self._delimiter),
+            (T.IMPORT_POLICY, self._policy),
+        ):
+            settings.addWidget(hint_row(label, combo))
+            combo.currentIndexChanged.connect(self._invalidate)
+        layout.addLayout(settings)
 
-        buttons = QWidget()
-        button_row = QHBoxLayout(buttons)
-        button_row.setContentsMargins(0, 0, 0, 0)
-        button_row.setSpacing(8)
+        mapping = QGridLayout()
+        self._columns: dict[str, QComboBox] = {}
+        for i, (role, column) in enumerate(DEFAULT_COLUMN_MAP.items()):
+            combo = QComboBox()
+            combo.addItem(column)
+            combo.currentIndexChanged.connect(self._invalidate)
+            self._columns[role] = combo
+            mapping.addWidget(hint_row(T.IMPORT_COLUMN_LABELS[i], combo), i // 2, i % 2)
+        layout.addLayout(mapping)
+
+        buttons = QHBoxLayout()
         open_button = QPushButton(T.IMPORT_OPEN)
         open_button.clicked.connect(self._open_file)
+        paste_button = QPushButton(T.IMPORT_PASTE)
+        paste_button.clicked.connect(self._use_paste)
         preview_button = QPushButton(T.IMPORT_PREVIEW)
         preview_button.setObjectName("primaryButton")
         preview_button.clicked.connect(lambda: self._run(check_all=False))
         load_button = QPushButton(T.IMPORT_LOAD)
         load_button.clicked.connect(lambda: self._run(check_all=True))
-        for button in (open_button, preview_button, load_button):
-            button_row.addWidget(button)
-        button_row.addStretch(1)
-        layout.addWidget(buttons)
+        cancel_button = QPushButton(T.TOOLBAR_CANCEL)
+        cancel_button.clicked.connect(self._invalidate)
+        cancel_button.setEnabled(False)
+        self._bridge.busyChanged.connect(cancel_button.setEnabled)
+        for button in (open_button, paste_button, preview_button, load_button, cancel_button):
+            buttons.addWidget(button)
+        buttons.addStretch(1)
+        layout.addLayout(buttons)
 
         self._text = QPlainTextEdit()
         self._text.setPlaceholderText(EXAMPLE_CSV)
         self._text.setPlainText(EXAMPLE_CSV)
-        self._text.setMinimumHeight(92)
+        self._text.setMaximumHeight(90)
+        self._text.textChanged.connect(self._invalidate)
         layout.addWidget(self._text)
+        self._source = QLabel()
+        self._source.setWordWrap(True)
+        self._source.hide()
+        layout.addWidget(self._source)
 
         layout.addWidget(section_title(T.IMPORT_PREVIEW))
         self._preview = QTableWidget()
+        self._preview.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._preview.verticalHeader().setVisible(False)
         self._preview.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self._preview.setMinimumHeight(120)
+        self._preview.setMinimumHeight(112)
         layout.addWidget(self._preview)
-
         self._message = QLabel(T.IMPORT_EMPTY)
-        self._message.setObjectName("hint")
         self._message.setWordWrap(True)
+        self._message.setObjectName("hint")
         layout.addWidget(self._message)
         root.addWidget(card)
         root.addStretch(1)
 
-    def _settings(self) -> tuple[str, str]:
-        encoding = "utf-8" if self._encoding.currentIndex() == 0 else "gbk"
-        delimiter = (",", "\t", ";")[self._delimiter.currentIndex()]
-        return encoding, delimiter
-
     def _open_file(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self, T.IMPORT_OPEN, "", "CSV 文件 (*.csv);;所有文件 (*)"
-        )
-        if not path:
-            return
-        encoding, _ = self._settings()
-        self._message.setText("后台读取文件中…")
-        self._bridge.read(Path(path), encoding)
+        path, _ = QFileDialog.getOpenFileName(self, T.IMPORT_OPEN, "", T.IMPORT_FILTER)
+        if path:
+            self.set_file(Path(path))
 
-    def _on_text_ready(self, text: str) -> None:
-        self._text.setPlainText(text)
+    def set_file(self, path: Path) -> None:
+        self._path = path
+        self._text.hide()
+        self._source.setText(str(path))
+        self._source.show()
+        self._reset_columns()
         self._run(check_all=False)
 
+    def _reset_columns(self) -> None:
+        for role, combo in self._columns.items():
+            with QSignalBlocker(combo):
+                combo.clear()
+                combo.addItem(DEFAULT_COLUMN_MAP[role])
+
+    def _use_paste(self) -> None:
+        self._path = None
+        self._source.hide()
+        self._text.show()
+        self._text.setFocus()
+        self._reset_columns()
+        self._invalidate()
+
+    def _invalidate(self) -> None:
+        self._bridge.cancel()
+        self._preview.setRowCount(0)
+        self._message.setText(T.IMPORT_REVIEW)
+        set_property(self._message, "state", "")
+
     def _on_failed(self, message: str) -> None:
-        self._message.setText(T.RUN_FAILED.format(reason=message))
+        self._preview.setRowCount(0)
+        self._message.setText(message)
         set_property(self._message, "state", "bad")
 
     def _run(self, *, check_all: bool) -> None:
-        _, delimiter = self._settings()
-        result = parse_csv(self._text.toPlainText(), delimiter, check_all=check_all)
-        self._render(result, check_all=check_all)
+        spec = ImportSpec(
+            encoding=("utf-8", "gbk")[self._encoding.currentIndex()],
+            delimiter=(",", "\t", ";")[self._delimiter.currentIndex()],
+            column_map={role: combo.currentText() for role, combo in self._columns.items()},
+            missing_policy="skip_row" if self._policy.currentIndex() else "error",
+        )
+        self._message.setText(T.IMPORT_READING)
+        source = self._path if self._path is not None else self._text.toPlainText()
+        self._bridge.read(source, spec, complete=check_all)
 
-    def _render(self, result: ImportResult, *, check_all: bool) -> None:
-        self._preview.setColumnCount(len(result.headers))
-        self._preview.setHorizontalHeaderLabels(list(result.headers))
-        self._preview.setRowCount(len(result.rows))
-        for row_index, row in enumerate(result.rows):
-            for col_index in range(len(result.headers)):
-                value = row[col_index] if col_index < len(row) else ""
-                item = QTableWidgetItem(value)
-                bad = result.issues and any(
-                    f"第 {row_index + 2} 行 第 {col_index + 1} 列" in issue
-                    for issue in result.issues
-                )
-                if bad:
-                    set_property(self._preview, "invalid", "true")
-                self._preview.setItem(row_index, col_index, item)
-        if not result.issues:
-            set_property(self._preview, "invalid", "false")
-
-        if check_all:
-            message = T.IMPORT_OK.format(rows=result.total, issues=len(result.issues))
+    def _render(self, result: ProductionImport) -> None:
+        data = result.preview
+        for role, combo in self._columns.items():
+            name = result.spec.column_map[role]
+            with QSignalBlocker(combo):
+                combo.clear()
+                combo.addItems(list(data.header))
+                if combo.findText(name) < 0:
+                    combo.addItem(name)
+                combo.setCurrentText(name)
+        self._preview.setColumnCount(len(data.header))
+        self._preview.setHorizontalHeaderLabels(list(data.header))
+        self._preview.setRowCount(len(data.rows))
+        for i, row in enumerate(data.rows):
+            for j, value in enumerate(row.cells):
+                self._preview.setItem(i, j, QTableWidgetItem(value))
+        if data.issues:
+            lines = [
+                T.IMPORT_LOCATION.format(row=i.data_row or i.row, column=i.column, reason=i.message)
+                for i in data.issues[:5]
+            ]
+            message = T.IMPORT_ISSUES.format(count=len(data.issues)) + "\n" + "\n".join(lines)
+        elif result.complete:
+            message = T.IMPORT_APPLIED.format(count=result.total_rows)
         else:
-            message = T.IMPORT_PREVIEW_OK.format(
-                shown=len(result.rows), total=result.total
-            )
-        if result.issues:
-            message += "；" + "；".join(result.issues)
+            message = T.IMPORT_SHOWN.format(count=len(data.rows))
+        if result.skipped_rows:
+            message += T.IMPORT_SKIPPED.format(count=result.skipped_rows)
         self._message.setText(message)
-        set_property(self._message, "state", "bad" if result.issues else "ok")
+        set_property(self._message, "state", "bad" if data.issues else "ok")
+        if result.problem is not None:
+            self.modelReady.emit(result.problem)

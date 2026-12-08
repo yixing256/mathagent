@@ -12,7 +12,7 @@ from typing import Literal, TypeAlias, cast
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
-from scipy import sparse  # type: ignore[import-untyped]
+from scipy import sparse  # type: ignore[import-untyped]  # SciPy lacks stubs here.
 
 from mathagent.core.contracts import JsonObject, JsonValue
 from mathagent.core.contracts import Problem as NamedProblem

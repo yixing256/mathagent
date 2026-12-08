@@ -18,6 +18,6 @@ distributable artifact; individual files from that directory are not.
 
 ## 本地联调
 
-在仓库根目录用 `.\.venv\Scripts\python.exe -m tools.reference_ui` 打开 D 组的 PySide6 参考窗口。它展示排产样例及 AI 解释。B 组正式工作台的入口和图标仍待交付。
+在仓库根目录运行 `.\.venv\Scripts\python.exe -m mathagent` 打开 PySide6 工作台。可用「工程」菜单新建或打开工程目录，按运行编号查看结果和导出。AI 页使用已配置的模型服务，点击发送才提交当前摘要。D 组的独立参考窗口仍可通过 `-m tools.reference_ui` 启动。
 
 C 的 `build_problem` 产物可以直接传给 `TaskManager.submit`。工程重开后，可用 `run_from_record(store.load_run(run_id))` 预览，再用 `ExplainService.explain_saved_run(store, run_id, request=preview)` 保存该次解释。预览对象由 `service.build_request(view)` 生成。

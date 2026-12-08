@@ -13,8 +13,6 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLay
 def repolish(widget: QWidget) -> None:
     """动态属性（state / invalid / checked）变化后重刷样式。"""
     style = widget.style()
-    if style is None:
-        return
     style.unpolish(widget)
     style.polish(widget)
     # QTableWidget / QTreeWidget 等 QAbstractItemView 自带 update(index) 重载，

@@ -116,7 +116,18 @@ def test_result_before_process_exit_finishes_once(tmp_path: Path) -> None:
         manager.shutdown()
 
 
-def test_process_exit_before_stdout_reader_still_returns_result(tmp_path: Path) -> None:
+def test_process_exit_before_stdout_reader_still_returns_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mathagent.services import tasks
+
+    decode = tasks._read_worker_message
+
+    def delayed_decode(line: bytes, *, expected_run_id: str) -> tasks._WorkerMessage:
+        time.sleep(0.75)
+        return decode(line, expected_run_id=expected_run_id)
+
+    monkeypatch.setattr(tasks, "_read_worker_message", delayed_decode)
     manager = TaskManager(worker_command=_command(tmp_path, "immediate"))
     try:
         initial = manager.submit(profit_case().problem, timeout_seconds=2.0)

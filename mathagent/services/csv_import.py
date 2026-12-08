@@ -10,6 +10,8 @@ TextImportOptions/preview 的做法），保证切换编码、改选列时前后
 from __future__ import annotations
 
 import csv
+import io
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
@@ -61,7 +63,13 @@ def sniff_encoding(path: Path) -> str:
     )
 
 
-def read_table(path: Path, spec: ImportSpec, max_rows: int | None = None) -> TableData:
+def read_table(
+    path: Path,
+    spec: ImportSpec,
+    max_rows: int | None = None,
+    *,
+    canceled: Callable[[], bool] | None = None,
+) -> TableData:
     """读表唯一入口。max_rows=PREVIEW_ROWS 即预览，None 即正式导入。
 
     检查项：重复列名、行列数不齐、映射列缺值。缺值策略由 spec.missing_policy
@@ -78,7 +86,7 @@ def read_table(path: Path, spec: ImportSpec, max_rows: int | None = None) -> Tab
     encoding = "utf-8-sig" if spec.encoding == "utf-8" else spec.encoding
     try:
         with path.open(encoding=encoding, newline="") as source:
-            return _read_rows(source, spec, max_rows, path.name)
+            return _read_rows(source, spec, max_rows, path.name, canceled)
     except csv.Error as exc:
         raise CsvImportError(f"CSV 格式错误（{path.name}）：{exc}") from exc
     except UnicodeDecodeError as exc:
@@ -89,7 +97,33 @@ def read_table(path: Path, spec: ImportSpec, max_rows: int | None = None) -> Tab
         raise CsvImportError(f"无法读取文件：{path}") from exc
 
 
-def _read_rows(source: TextIO, spec: ImportSpec, max_rows: int | None, name: str) -> TableData:
+def read_table_text(
+    text: str,
+    spec: ImportSpec,
+    max_rows: int | None = None,
+    *,
+    canceled: Callable[[], bool] | None = None,
+) -> TableData:
+    """对粘贴的文本使用和文件相同的 CSV 解析与行列校验。"""
+    try:
+        return _read_rows(
+            io.StringIO(text.removeprefix("\ufeff"), newline=""),
+            spec,
+            max_rows,
+            "粘贴内容",
+            canceled,
+        )
+    except csv.Error as exc:
+        raise CsvImportError(f"CSV 格式错误：{exc}") from exc
+
+
+def _read_rows(
+    source: TextIO,
+    spec: ImportSpec,
+    max_rows: int | None,
+    name: str,
+    canceled: Callable[[], bool] | None,
+) -> TableData:
     reader = csv.reader(source, delimiter=spec.delimiter, strict=True)
     issues: list[FieldIssue] = []
 
@@ -125,6 +159,8 @@ def _read_rows(source: TextIO, spec: ImportSpec, max_rows: int | None, name: str
     prev_line = reader.line_num
     data_row = 0
     while max_rows is None or data_row < max_rows:
+        if canceled is not None and canceled():
+            raise CsvImportError("导入已取消")
         record = next(reader, None)
         if record is None:
             break

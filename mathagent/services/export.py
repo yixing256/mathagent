@@ -336,7 +336,8 @@ def _csv_rows(record: RunRecord) -> list[tuple[str, str, str, str, str]]:
     return rows
 
 
-def _export_target(store: ProjectStore, destination: str | Path) -> Path:
+def export_target(store: ProjectStore, destination: str | Path) -> Path:
+    """Validate a report destination against the project's internal files."""
     target = Path(destination)
     resolved = target.resolve()
     protected_files = (store.directory / MANIFEST_FILENAME, store.directory / PROJECT_LOCK_FILENAME)
@@ -354,7 +355,7 @@ def export_run_json(
 ) -> Path:
     """Export the complete versioned record for exactly one run."""
     record = store.load_run(run_id)
-    target = _export_target(store, destination)
+    target = export_target(store, destination)
     atomic_write_json(target, run_record_to_payload(record))
     return target
 
@@ -366,7 +367,7 @@ def export_run_csv(
 ) -> Path:
     """Export a stable, UTF-8 CSV for exactly one run."""
     record = store.load_run(run_id)
-    target = _export_target(store, destination)
+    target = export_target(store, destination)
     buffer = io.StringIO(newline="")
     writer = csv.writer(buffer, lineterminator="\n")
     writer.writerow(CSV_HEADERS)

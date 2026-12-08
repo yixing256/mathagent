@@ -134,7 +134,6 @@ def _start_process(command: Sequence[str]) -> subprocess.Popen[bytes]:
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            bufsize=0,
             creationflags=subprocess.CREATE_NO_WINDOW,
             startupinfo=startupinfo,
         )
@@ -143,7 +142,6 @@ def _start_process(command: Sequence[str]) -> subprocess.Popen[bytes]:
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        bufsize=0,
     )
 
 
@@ -465,7 +463,6 @@ class TaskManager:
         messages: queue.SimpleQueue[_WorkerMessage] = queue.SimpleQueue()
         stderr_sink = bytearray()
         terminal_at: float | None = None
-        exit_seen_at: float | None = None
         deadline = time.perf_counter() + timeout_seconds
 
         try:
@@ -566,10 +563,11 @@ class TaskManager:
                             _terminate_process(process)
                     elif terminal_at is not None and now - terminal_at >= self._success_exit_grace:
                         _terminate_process(process)
-                elif exit_seen_at is None:
-                    exit_seen_at = now
-
-                if process.poll() is not None and stdout_finished.is_set():
+                # The reader may still be decoding a valid result after the child exits.
+                # Let it use the task's own deadline, including under heavy GUI load.
+                if process.poll() is not None and (
+                    stdout_finished.is_set() or stop_requested or terminal
+                ):
                     self._drain_worker_messages(control, messages)
                     if self._terminal(control):
                         break
@@ -600,19 +598,6 @@ class TaskManager:
                         )
                     break
 
-                if (
-                    process.poll() is not None
-                    and not stdout_finished.is_set()
-                    and exit_seen_at is not None
-                    and now - exit_seen_at > 0.5
-                ):
-                    self._finish(
-                        control,
-                        TaskState.FAILED,
-                        TaskEventKind.FAILED,
-                        error="求解进程已退出，但输出管道未正常关闭",
-                    )
-                    break
                 time.sleep(0.01)
         except Exception as error:
             self._finish(

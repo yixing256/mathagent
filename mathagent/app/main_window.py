@@ -7,16 +7,20 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSettings, QTimer
-from PySide6.QtGui import QKeySequence, QShortcut
+from pathlib import Path
+
+from PySide6.QtCore import QSettings, QStandardPaths, QTimer
+from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QButtonGroup,
     QDialog,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QMainWindow,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
     QStatusBar,
     QVBoxLayout,
@@ -32,7 +36,10 @@ from mathagent.app.views.import_view import ImportView
 from mathagent.app.views.mode_gate import ModeGate
 from mathagent.app.views.model_view import ModelView
 from mathagent.app.views.results_view import ResultsView
+from mathagent.core.lp_types import Problem as LinearProblem
 from mathagent.core.lp_types import Solution
+from mathagent.services.model_codec import decode_model
+from mathagent.services.project_store import ProjectExistsError, ProjectStore, ProjectStoreError
 from mathagent.services.resources import load_stylesheet, tokens_for
 
 SETTINGS_ORG = "MathAgent"
@@ -42,14 +49,24 @@ SETTINGS_APP = "Workbench"
 class MainWindow(QMainWindow):
     """工作台装配根；所有用户可见行为由各 view 与 viewmodel 承担。"""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        project: ProjectStore | None = None,
+        settings: QSettings | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setObjectName("workbenchRoot")
         self.setWindowTitle(T.WINDOW_TITLE)
         self.resize(1280, 800)
         self._vm = WorkbenchViewModel(self)
         self._bridge = SolveBridge(self)
-        self._settings = QSettings(SETTINGS_ORG, SETTINGS_APP)
+        self._settings = settings if settings is not None else QSettings(SETTINGS_ORG, SETTINGS_APP)
+        self._store = project
+        self._task_projects: dict[str, ProjectStore] = {}
+        self._active_task = ""
+        self._closing = False
         self._run_count = 0
         self._tabs: dict[str, QPushButton] = {}
         self._pane_index: dict[str, int] = {}
@@ -57,10 +74,17 @@ class MainWindow(QMainWindow):
         self._build()
         self._connect()
         self._apply_theme(self._vm.theme)
+        if project is not None:
+            self._use_project(project)
         QTimer.singleShot(0, self._restore_and_maybe_gate)
 
     # ------------------------------------------------------------------ 装配
     def _build(self) -> None:
+        menu = self.menuBar().addMenu(T.PROJECT_MENU)
+        self._project_menu = menu
+        menu.addAction(T.PROJECT_NEW, lambda: self._choose_project(create=True))
+        menu.addAction(T.PROJECT_OPEN, lambda: self._choose_project(create=False))
+        menu.addAction(T.PROJECT_REUSE, self._restore_selected_model)
         central = QWidget()
         central.setObjectName("workbenchRoot")
         central_layout = QVBoxLayout(central)
@@ -74,7 +98,11 @@ class MainWindow(QMainWindow):
         content_layout.setSpacing(18)
         content_layout.addWidget(self._build_side_nav())
         self._stack = self._build_stack()
-        content_layout.addWidget(self._stack, 1)
+        scroll = QScrollArea()
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(self._stack)
+        content_layout.addWidget(scroll, 1)
         central_layout.addWidget(content, 1)
         self.setCentralWidget(central)
         self.setStatusBar(QStatusBar())
@@ -187,6 +215,11 @@ class MainWindow(QMainWindow):
         self._bridge.busyChanged.connect(self._on_busy)
         self._bridge.resultReady.connect(self._on_result)
         self._bridge.failed.connect(self._on_failed)
+        self._bridge.settled.connect(self._on_settled)
+        self._import_view.modelReady.connect(self._model_view.set_imported_model)
+        self._import_view.modelReady.connect(self._imported)
+        self._results_view.runSelected.connect(self._selected)
+        self._ai_view.stopped.connect(self._finish_close)
         shortcut = QShortcut(QKeySequence("Ctrl+Return"), self)
         shortcut.activated.connect(self._run)
 
@@ -200,6 +233,7 @@ class MainWindow(QMainWindow):
     def _on_theme_changed(self, theme: str) -> None:
         resolved: Theme = "dark" if theme == "dark" else "light"
         self._apply_theme(resolved)
+        self._settings.setValue("theme", resolved)
 
     def _apply_theme(self, theme: Theme) -> None:
         self.setStyleSheet(load_stylesheet(theme))
@@ -214,7 +248,6 @@ class MainWindow(QMainWindow):
         self._theme_button.setText(
             T.TOOLBAR_THEME_DARK if theme == "dark" else T.TOOLBAR_THEME_LIGHT
         )
-        self._settings.setValue("theme", theme)
 
     def _on_mode_changed(self, mode: str) -> None:
         resolved: Mode = "pub" if mode == "pub" else "pro"
@@ -224,9 +257,7 @@ class MainWindow(QMainWindow):
             button.setVisible(not (resolved == "pub" and name in T.ADVANCED_TABS))
         if resolved == "pub" and self._vm.pane in T.ADVANCED_TABS:
             self._switch_pane("model")
-        self._mode_button.setText(
-            T.TOOLBAR_MODE_PRO if resolved == "pub" else T.TOOLBAR_MODE_PUB
-        )
+        self._mode_button.setText(T.TOOLBAR_MODE_PRO if resolved == "pub" else T.TOOLBAR_MODE_PUB)
         self._settings.setValue("mode", resolved)
 
     def _switch_pane(self, name: str) -> None:
@@ -238,19 +269,41 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ 运行
     def _run(self) -> None:
+        if self._bridge.is_busy:
+            return
         request, error = self._model_view.to_request()
         if request is None:
             self._results_view.show_error(error)
             self.statusBar().showMessage(error, 5000)
             return
+        try:
+            if self._store is None:
+                root = Path(
+                    QStandardPaths.writableLocation(
+                        QStandardPaths.StandardLocation.AppLocalDataLocation
+                    )
+                )
+                directory = root / "projects" / T.PROJECT_DEFAULT
+                try:
+                    store = ProjectStore.create(directory, T.PROJECT_DEFAULT)
+                except ProjectExistsError:
+                    store = ProjectStore.open(directory)
+                self._use_project(store)
+            assert self._store is not None
+            self._active_task = self._bridge.submit(request, store=self._store)
+            self._task_projects[self._active_task] = self._store
+        except (OSError, ValueError, RuntimeError) as exc:
+            self._on_failed("", str(exc))
+            return
         self._results_view.show_busy()
         self._vm.set_status("running", T.STATUS_RUNNING)
         self._update_chips()
-        self._bridge.submit(request)
 
     def _cancel(self) -> None:
-        self._bridge.cancel()
+        if not self._bridge.cancel():
+            return
         self._vm.set_status("cancel", T.STATUS_CANCEL)
+        self._update_chips()
         self._status_message(T.STATUS_CANCEL)
 
     def _on_busy(self, busy: bool) -> None:
@@ -258,9 +311,8 @@ class MainWindow(QMainWindow):
         self._cancel_button.setEnabled(busy)
 
     def _on_result(self, task_id: str, solution: Solution) -> None:
-        self._run_count += 1
         self._results_view.set_solution(task_id, solution)
-        self._ai_view.set_solution(task_id, solution)
+        self._switch_pane("run")
         self._vm.set_status("done", T.RUN_OK)
         self._update_chips()
         self._status_message(f"{T.RUN_OK} · {task_id}")
@@ -268,10 +320,11 @@ class MainWindow(QMainWindow):
     def _on_failed(self, task_id: str, message: str) -> None:
         self._results_view.show_error(message)
         self._vm.set_status("error", message)
+        self._update_chips()
         self._status_message(message)
 
     def _update_chips(self) -> None:
-        self._chip_status.setText(f"{T.CHIP_STATUS} {self._vm.state}")
+        self._chip_status.setText(f"{T.CHIP_STATUS} {self._vm.message or T.STATUS_IDLE}")
         self._chip_runs.setText(f"{T.CHIP_RUNS} {self._run_count}")
 
     def _status_message(self, text: str) -> None:
@@ -281,13 +334,19 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ 启动
     def _restore_and_maybe_gate(self) -> None:
+        last_project = str(self._settings.value("project/path", ""))
+        if self._store is None and last_project:
+            try:
+                self._use_project(ProjectStore.open(last_project))
+            except (OSError, ProjectStoreError, ValueError):
+                self._status_message(T.PROJECT_MISSING)
         saved_theme = str(self._settings.value("theme", "light"))
         saved_mode = str(self._settings.value("mode", "pro"))
         if saved_theme == "dark":
             self._vm.set_theme("dark")
         if saved_mode == "pub":
             self._vm.set_mode("pub")
-        skip = bool(self._settings.value("gate/skip", False))
+        skip = self._settings.value("gate/skip", False, type=bool)
         if skip:
             # 记住选择时直接返回；浮层从未显示，避免「刷新后被浮层永久遮挡」
             return
@@ -297,6 +356,77 @@ class MainWindow(QMainWindow):
             self._vm.set_mode(resolved)
             if gate.remember:
                 self._settings.setValue("gate/skip", True)
+
+    def _imported(self, model: object) -> None:
+        request, _ = self._model_view.to_request()
+        if request is not None:
+            self._chip_model.setText(
+                f"{T.CHIP_MODEL} {len(request.variables)} 变·{len(request.constraints)} 束"
+            )
+        self._switch_pane("model")
+
+    def _choose_project(self, *, create: bool) -> None:
+        if self._bridge.is_busy:
+            return
+        path = QFileDialog.getExistingDirectory(self, T.PROJECT_NEW if create else T.PROJECT_OPEN)
+        if not path:
+            return
+        try:
+            store = (
+                ProjectStore.create(path, Path(path).name) if create else ProjectStore.open(path)
+            )
+            self._use_project(store)
+            self._switch_pane("run" if store.run_ids else "model")
+        except (OSError, ValueError, ProjectStoreError) as error:
+            self._status_message(str(error))
+
+    def _use_project(self, store: ProjectStore) -> None:
+        self._store = store
+        self._active_task = ""
+        self._run_count = len(store.run_ids)
+        self._settings.setValue("project/path", str(store.directory))
+        self._project_menu.setTitle(f"{T.PROJECT_MENU} · {store.manifest.name}")
+        self._ai_view.select_run(store, None)
+        self._results_view.set_project(store)
+        self._update_chips()
+
+    def _selected(self, run_id: str) -> None:
+        record = self._results_view.selected_record if run_id else None
+        self._ai_view.select_run(
+            self._store, record, self._results_view.selected_summary if record else ""
+        )
+
+    def _restore_selected_model(self) -> None:
+        record = self._results_view.selected_record
+        if record is None:
+            return
+        problem = decode_model(record.problem)
+        if isinstance(problem, LinearProblem) and self._model_view.set_saved_model(problem):
+            self._imported(problem)
+        else:
+            self._status_message(T.PROJECT_UNSUPPORTED)
+
+    def _on_settled(self, task_id: str, run_id: str, state: str, error: str) -> None:
+        store = self._task_projects.pop(task_id, None)
+        if store is None or store is not self._store:
+            return
+        run_ids = store.run_ids
+        self._run_count = len(run_ids)
+        self._update_chips()
+        if task_id == self._active_task and run_id in run_ids:
+            self._results_view.set_project(store, run_id)
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self._closing = True
+        if self._ai_view.stop():
+            event.ignore()
+            return
+        self._bridge.shutdown()
+        super().closeEvent(event)
+
+    def _finish_close(self) -> None:
+        if self._closing:
+            self.close()
 
     def set_guard_status(self, text: str, ok: bool) -> None:
         """由入口注入治理包自检结果，显示在「关于」页。"""

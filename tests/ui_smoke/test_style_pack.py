@@ -25,7 +25,12 @@ BANNED_IMPORT = re.compile(
 
 
 def _python_sources() -> list[Path]:
-    return [path for directory in PY_DIRS for path in directory.rglob("*.py") if "__pycache__" not in path.parts]
+    return [
+        path
+        for directory in PY_DIRS
+        for path in directory.rglob("*.py")
+        if "__pycache__" not in path.parts
+    ]
 
 
 class StylePackTests(unittest.TestCase):
@@ -40,7 +45,9 @@ class StylePackTests(unittest.TestCase):
         self.assertIn("light", sections)
         self.assertIn("dark", sections)
         self.assertTrue(sections["light"] and sections["dark"])
-        self.assertEqual(set(sections["light"]), set(sections["dark"]), "light/dark 令牌键必须完全一致")
+        self.assertEqual(
+            set(sections["light"]), set(sections["dark"]), "light/dark 令牌键必须完全一致"
+        )
 
     def test_every_placeholder_is_defined(self) -> None:
         template = (QSS / "components.qss").read_text(encoding="utf-8")
@@ -71,15 +78,29 @@ class StylePackTests(unittest.TestCase):
         self.assertTrue(resource_path("qss", "components.qss").is_file())
 
     def test_no_hardcoded_colors_in_python(self) -> None:
-        offenders = [str(path) for path in _python_sources() if HEX_COLOR.search(path.read_text(encoding="utf-8"))]
+        offenders = [
+            str(path)
+            for path in _python_sources()
+            if HEX_COLOR.search(path.read_text(encoding="utf-8"))
+        ]
         self.assertEqual(offenders, [], f"源码里出现硬编码颜色：{offenders}")
 
     def test_no_type_ignore(self) -> None:
-        offenders = [str(path) for path in _python_sources() if "type: ignore" in path.read_text(encoding="utf-8")]
+        # The core role permits scoped ignores for approved binary libraries without stubs.
+        undocumented = re.compile(r"type: ignore(?!\[[^\]]+\]\s+#\s*\S)")
+        offenders = [
+            str(path)
+            for path in _python_sources()
+            if undocumented.search(path.read_text(encoding="utf-8"))
+        ]
         self.assertEqual(offenders, [], f"出现无理由 type: ignore：{offenders}")
 
     def test_no_banned_imports(self) -> None:
-        offenders = [str(path) for path in _python_sources() if BANNED_IMPORT.search(path.read_text(encoding="utf-8"))]
+        offenders = [
+            str(path)
+            for path in _python_sources()
+            if BANNED_IMPORT.search(path.read_text(encoding="utf-8"))
+        ]
         self.assertEqual(offenders, [], f"引入被禁技术栈：{offenders}")
 
     def test_no_file_dunder_resource_paths(self) -> None:

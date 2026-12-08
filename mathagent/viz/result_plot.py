@@ -7,11 +7,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPaintEvent
+from PySide6.QtCore import QIODevice, QRectF, QSaveFile, Qt
+from PySide6.QtGui import QColor, QImage, QImageWriter, QLinearGradient, QPainter, QPaintEvent
 from PySide6.QtWidgets import QWidget
 
 from mathagent.core.lp_types import Solution
@@ -28,8 +29,12 @@ class BarSeries:
 
 def bar_series(solution: Solution) -> BarSeries:
     """从只读 Solution 提取各变量取值；超限时等步长降采样。"""
-    labels = tuple(solution.values.keys())
-    values = tuple(solution.values.values())
+    return value_series(solution.values)
+
+
+def value_series(data: Mapping[str, float]) -> BarSeries:
+    labels = tuple(data)
+    values = tuple(data.values())
     if len(values) > MAX_POINTS:
         step = len(values) // MAX_POINTS + 1
         labels = labels[::step]
@@ -71,14 +76,23 @@ class BarChart(QWidget):
         width, height = self.width(), self.height()
         left, right, top, bottom = 52, 16, 18, 34
         plot_w, plot_h = max(1, width - left - right), max(1, height - top - bottom)
-        baseline = top + plot_h
 
         if not self._series.values:
             painter.setPen(self._muted)
-            painter.drawText(QRectF(0, 0, width, height), Qt.AlignmentFlag.AlignCenter, "运行求解后显示各变量取值")
+            painter.drawText(
+                QRectF(0, 0, width, height),
+                Qt.AlignmentFlag.AlignCenter,
+                "运行求解后显示各变量取值",
+            )
             return
 
-        ceiling = max(max(self._series.values, default=0.0), 1.0) * 1.15
+        scale = max(abs(value) for value in self._series.values) or 1.0
+        lower = min(0.0, min(self._series.values) / scale)
+        upper = max(0.0, max(self._series.values) / scale)
+        if upper == lower:
+            upper = 1.0
+        span = upper - lower
+        baseline = top + plot_h * upper / span
         painter.setPen(self._grid)
         for step in range(5):
             y = top + plot_h * step / 4
@@ -86,30 +100,63 @@ class BarChart(QWidget):
         painter.setPen(self._muted)
         for step in range(5):
             y = top + plot_h * step / 4
-            value = ceiling * (1 - step / 4)
-            painter.drawText(QRectF(0, y - 9, left - 6, 18), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{value:.2g}")
+            value = (upper - span * step / 4) * scale
+            painter.drawText(
+                QRectF(0, y - 9, left - 6, 18),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                f"{value:.2g}",
+            )
 
         count = len(self._series.values)
         group = plot_w / count
         bar_w = min(48.0, group * 0.55)
         for index, value in enumerate(self._series.values):
             center = left + (index + 0.5) * group
-            bar_h = max(1.0, value / ceiling * plot_h)
+            endpoint = baseline - (value / scale) / span * plot_h
+            bar_top = min(endpoint, baseline)
+            bar_h = abs(endpoint - baseline)
             x = center - bar_w / 2
-            gradient = QLinearGradient(x, baseline - bar_h, x + bar_w, baseline)
+            gradient = QLinearGradient(x, bar_top, x + bar_w, bar_top + bar_h)
             gradient.setColorAt(0.0, self._brand)
             gradient.setColorAt(1.0, self._violet)
-            painter.fillRect(QRectF(x, baseline - bar_h, bar_w, bar_h), gradient)
+            painter.fillRect(QRectF(x, bar_top, bar_w, bar_h), gradient)
             painter.setPen(self._ink)
-            painter.drawText(QRectF(center - group / 2, baseline - bar_h - 20, group, 18), Qt.AlignmentFlag.AlignCenter, f"{value:.4g}")
+            painter.drawText(
+                QRectF(center - group / 2, max(0, endpoint - 18), group, 18),
+                Qt.AlignmentFlag.AlignCenter,
+                f"{value:.4g}",
+            )
             painter.setPen(self._muted)
-            painter.drawText(QRectF(center - group / 2, baseline + 6, group, 20), Qt.AlignmentFlag.AlignCenter, self._series.labels[index])
+            painter.drawText(
+                QRectF(center - group / 2, top + plot_h + 2, group, 20),
+                Qt.AlignmentFlag.AlignCenter,
+                self._series.labels[index],
+            )
 
         painter.setPen(self._muted)
         unit = self._series.unit or "取值"
-        painter.drawText(QRectF(0, height - 16, width, 16), Qt.AlignmentFlag.AlignCenter, f"横轴：变量 ID · 纵轴：{unit} · 蓝紫渐变=本次运行")
+        painter.drawText(
+            QRectF(0, height - 16, width, 16),
+            Qt.AlignmentFlag.AlignCenter,
+            f"横轴：变量 ID · 纵轴：{unit} · 蓝紫渐变=本次运行",
+        )
 
 
 def export_png(chart: QWidget, path: Path) -> bool:
     """统一的 PNG 导出入口；由结果页调用，保证图与导出同源。"""
-    return chart.grab().save(str(path), "PNG")
+    try:
+        save_png(chart.grab().toImage(), path)
+    except OSError:
+        return False
+    return True
+
+
+def save_png(image: QImage, path: Path) -> None:
+    target = QSaveFile(str(path))
+    if not target.open(QIODevice.OpenModeFlag.WriteOnly):
+        raise OSError(target.errorString())
+    if not QImageWriter(target, b"png").write(image):
+        target.cancelWriting()
+        raise OSError(f"无法保存结果图：{path}")
+    if not target.commit():
+        raise OSError(target.errorString())

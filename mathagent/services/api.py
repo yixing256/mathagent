@@ -9,7 +9,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Mapping
 
-from ..ai.client import LLMClient, open_client
+from ..ai.client import LLMClient, default_env, open_client
 from ..ai.errors import LLMError, LLMErrorCode
 from ..ai.profiles import ANTHROPIC_COMPATIBLE, OPENAI_COMPATIBLE
 from ..ai.secure_store import ChainStore, KeyringStore, MemoryStore, SecretStore
@@ -37,7 +37,7 @@ __all__ = [
 
 def build_client(
     protocol: str,
-    model: str,
+    model: str | None,
     env: Mapping[str, str] | None = None,
     store: SecretStore | None = None,
 ) -> LLMClient:
@@ -58,5 +58,8 @@ def build_client(
             f"unknown protocol: {protocol}",
             user_message="接口类型只能选「OpenAI 兼容」或「Anthropic 兼容」。",
         )
+    if model is None:
+        env = default_env() if env is None else env
+        model = env.get(profile.api_key_env.replace("API_KEY", "MODEL"), "")
     profile = dataclasses.replace(profile, default_model=model.strip())
     return open_client(profile, env, store=store)

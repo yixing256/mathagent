@@ -47,7 +47,6 @@ def test_usage_and_length_finish_are_mapped():
 
 def test_nested_malformed_event_reports_protocol_error():
     import pytest
-
     from mathagent.ai.errors import LLMError, LLMErrorCode
 
     with pytest.raises(LLMError) as err:
@@ -73,7 +72,6 @@ def test_non_numeric_usage_does_not_break_a_valid_response():
 
 def test_error_detail_redacts_echoed_credential():
     import pytest
-
     from mathagent.ai.errors import LLMError
 
     marker = "sk-fake-redaction-fixture"

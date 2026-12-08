@@ -11,6 +11,9 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from pathlib import Path
 
 from mathagent.core import units
 from mathagent.core.contracts import (
@@ -21,7 +24,13 @@ from mathagent.core.contracts import (
     Problem,
     Variable,
 )
-from mathagent.services.csv_import import TableData
+from mathagent.services.csv_import import (
+    PREVIEW_ROWS,
+    CsvImportError,
+    TableData,
+    read_table,
+    read_table_text,
+)
 
 ROLE_PRODUCT = "product"
 ROLE_PROFIT = "profit_per_batch"
@@ -54,6 +63,8 @@ def build_problem(
     total_hours: float,
     fixed_income: float = 0.0,
     name: str = "车间排产",
+    *,
+    canceled: Callable[[], bool] | None = None,
 ) -> Problem:
     """把表变成 Problem。任何单元格问题都先报 FieldIssue，不产出半成品模型。
 
@@ -88,6 +99,8 @@ def build_problem(
     products: list[tuple[str, float, float, float]] = []
     seen_products: dict[str, int] = {}
     for row in table.rows:
+        if canceled is not None and canceled():
+            raise CsvImportError("导入已取消")
         product = row.cells[col_index[ROLE_PRODUCT]]
         if not product:
             issues.append(
@@ -168,4 +181,57 @@ def build_problem(
     )
     return Problem(
         name=name, variables=variables, objective=objective, constraints=(capacity,), notes=notes
+    )
+
+
+@dataclass(frozen=True)
+class ProductionImport:
+    preview: TableData
+    problem: Problem | None
+    total_rows: int
+    skipped_rows: int
+    complete: bool
+    spec: ImportSpec
+
+
+def import_production(
+    source: Path | str,
+    spec: ImportSpec,
+    *,
+    complete: bool,
+    canceled: Callable[[], bool] | None = None,
+) -> ProductionImport:
+    """文件和粘贴内容共用映射及模板。仅在全表校验通过后返回业务模型。"""
+    limit = None if complete else PREVIEW_ROWS
+
+    def read(config: ImportSpec, rows: int | None) -> TableData:
+        if isinstance(source, Path):
+            return read_table(source, config, rows, canceled=canceled)
+        return read_table_text(source, config, rows, canceled=canceled)
+
+    header = read(spec, 0).header
+    selected = {**DEFAULT_COLUMN_MAP, **spec.column_map}
+    if selected[ROLE_MAX_BATCHES] == DEFAULT_COLUMN_MAP[ROLE_MAX_BATCHES] and (
+        selected[ROLE_MAX_BATCHES] not in header and "订单上限" in header
+    ):
+        selected[ROLE_MAX_BATCHES] = "订单上限"
+    spec = replace(spec, column_map=selected)
+    data = read(spec, limit)
+    skipped = {
+        issue.row
+        for issue in data.issues
+        if issue.kind == "missing_value" and spec.missing_policy == "skip_row"
+    }
+    try:
+        if len(set(selected.values())) != len(selected):
+            raise CsvImportError("每个建模字段需要选择独立的数据列")
+        model = build_problem(data, spec, total_hours=4.0, canceled=canceled)
+    except ModelBuildError as error:
+        issues = error.issues
+        model = None
+    else:
+        issues = ()
+    preview = TableData(data.header, data.rows[:PREVIEW_ROWS], issues)
+    return ProductionImport(
+        preview, model if complete else None, len(data.rows), len(skipped), complete, spec
     )

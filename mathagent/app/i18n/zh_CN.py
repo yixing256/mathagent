@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Final
 
 APP_TITLE: Final[str] = "MathAgent 数字建模工作台"
-APP_SUBTITLE: Final[str] = "线性 / 整数规划 · 数据拟合 · 灵敏度 · 结果诊断 · 离线优先"
+APP_SUBTITLE: Final[str] = "排产建模 · 结果诊断 · 离线求解"
 WINDOW_TITLE: Final[str] = "MathAgent 数字建模工作台"
 
 TAB_ORDER: Final[tuple[str, ...]] = ("model", "import", "run", "ai", "about")
@@ -44,10 +44,10 @@ GATE_TITLE: Final[str] = "开始前请选择界面版本"
 GATE_SUBTITLE: Final[str] = "随时可在右上角一键切换，模型与数据两版共用。"
 GATE_PRO_NAME: Final[str] = "专业版"
 GATE_PRO_DESC: Final[str] = "面向运筹 / 工程 / 研究人员。完整工作流与术语、全部分析工具。"
-GATE_PRO_FEAT: Final[str] = "全部页签 · 求解过程 · 结果诊断 · 目标系数与影子价格 · 代码导出 · 快捷键"
+GATE_PRO_FEAT: Final[str] = "模型系数、约束诊断、历史运行与 AI 解读"
 GATE_PUB_NAME: Final[str] = "大众版"
 GATE_PUB_DESC: Final[str] = "面向第一次接触数学建模的使用者。白话表单，三步出结果。"
-GATE_PUB_FEAT: Final[str] = "① 描述问题 → ② 导入数据 → ③ 查看结果 · 大白话结论卡 · 一键示例 · 填写自动保存"
+GATE_PUB_FEAT: Final[str] = "导入生产表，填写可用机时，查看利润和各产品产量"
 GATE_REMEMBER: Final[str] = "记住我的选择，下次不再询问（可随时在右上角切换）"
 GATE_SKIP: Final[str] = "跳过，沿用上次设置进入"
 
@@ -66,7 +66,7 @@ MODEL_INVALID: Final[str] = "存在建模错误，已阻止求解："
 MODEL_ERR_NONNUMERIC: Final[str] = "第 {row} 行「{field}」不是有限数值，请补一个数字。"
 
 IMPORT_TITLE: Final[str] = "数据导入"
-IMPORT_HINT: Final[str] = "预览只保证已读行有效；完整读取会校验全部行。编码与分隔符对预览和读取一致。"
+IMPORT_HINT: Final[str] = "确认四项列映射后完整读取，校验通过的产品会写入建模页。"
 IMPORT_ENCODING: Final[str] = "编码"
 IMPORT_DELIMITER: Final[str] = "分隔符"
 IMPORT_OPEN: Final[str] = "选择 CSV…"
@@ -94,19 +94,19 @@ RUN_EXPORT_PNG: Final[str] = "导出结果图 PNG"
 RUN_EXPORTED: Final[str] = "已导出：{path}"
 
 AI_TITLE: Final[str] = "AI 解读"
-AI_HINT: Final[str] = "发送前可预览摘要。首版仅生成可解释文本，不发起任何网络请求。"
+AI_HINT: Final[str] = "核对所选运行的摘要，确认后可发给配置的模型服务。"
 AI_SUMMARY_TITLE: Final[str] = "将要发送的摘要"
 AI_COPY: Final[str] = "复制摘要"
 AI_COPIED: Final[str] = "摘要已复制到剪贴板。"
 AI_NO_RESULT: Final[str] = "先完成一次求解，再生成解读摘要。"
-AI_DISCLAIMER: Final[str] = "密钥与端点由 D 角色在后续版本接入；本页不显示、不保存任何凭据。"
+AI_DISCLAIMER: Final[str] = "服务地址和密钥来自本机配置；回答会保存在所选运行下。"
 
 ABOUT_TITLE: Final[str] = "关于"
-ABOUT_HINT: Final[str] = "版本与技术栈信息；本分支为 B 角色 UI 样式骨架交付。"
+ABOUT_HINT: Final[str] = "工作台与计算内核信息"
 ABOUT_BODY: Final[str] = (
     "技术栈：Python 3.11 · PySide6 6.7 · QSS · SciPy/NumPy 数值内核。\n"
     "交付形态：PyInstaller onedir（禁止 onefile）。\n"
-    "分层：app → services → (core, solvers)；计算在 QThreadPool 工作线程。\n"
+    "分层：app → services → (core, solvers)；数值求解在独立子进程。\n"
     "样式：设计令牌集中在 resources/qss/tokens.qss，浅色 / 深色共用一份组件样式。\n"
     "治理：AGENTS.md 与 docs/agents 受架构负责人审批保护，本分支不修改。"
 )
@@ -116,3 +116,36 @@ STATUS_RUNNING: Final[str] = "求解中"
 STATUS_DONE: Final[str] = "已完成"
 STATUS_CANCEL: Final[str] = "已取消，可重新运行"
 STATUS_ERROR: Final[str] = "失败"
+IMPORT_ENCODINGS = ("UTF-8（含 BOM）", "GBK（中文 Excel）")
+IMPORT_DELIMITERS = ("逗号 ,", "制表符 Tab", "分号 ;")
+IMPORT_POLICY = "缺值处理"
+IMPORT_POLICIES = ("提示错误", "跳过缺值行")
+IMPORT_COLUMN_LABELS = ("产品列", "利润列（万元/批）", "机时列（机时/批）", "上限列（批）")
+IMPORT_PASTE = "使用粘贴内容"
+IMPORT_FILTER = "CSV 文件 (*.csv);;所有文件 (*)"
+IMPORT_REVIEW = "请按当前设置重新预览或完整读取。"
+IMPORT_READING = "正在后台读取和校验数据…"
+IMPORT_LOCATION = "第 {row} 行「{column}」：{reason}"
+IMPORT_ISSUES = "数据有 {count} 处错误，请修正数据或列映射后重试。"
+IMPORT_APPLIED = "已将 {count} 个产品导入建模页。"
+IMPORT_SHOWN = "已预览 {count} 行，点击「完整读取」校验全表并导入建模页。"
+IMPORT_SKIPPED = " 已跳过 {count} 个缺值行。"
+MODEL_CONST = "目标常数（含固定收入）"
+MODEL_COEFFICIENT = "{name}系数"
+MODEL_MISSING = "第 {row} 行「{field}」不能为空。"
+
+AI_SEND: Final[str] = "确认并发送摘要"
+AI_MODEL_HINT: Final[str] = "模型名称（留空使用本机配置）"
+AI_PREVIEW_CHANGED: Final[str] = "摘要已变更，请重新选择并预览。"
+AI_SAVED: Final[str] = "回答已保存至所选运行。"
+PROJECT_MENU: Final[str] = "工程"
+PROJECT_NEW: Final[str] = "新建工程…"
+PROJECT_OPEN: Final[str] = "打开工程…"
+PROJECT_DEFAULT: Final[str] = "默认工程"
+PROJECT_REUSE: Final[str] = "将所选运行载入模型"
+PROJECT_UNSUPPORTED: Final[str] = "这次运行的模型无法在排产表单中编辑。"
+PROJECT_MISSING: Final[str] = "上次工程无法打开，请从工程菜单重新选择。"
+MODEL_VAR_HEADERS = ("ID", "单位", "下界", "上界", "目标系数")
+MODEL_CON_HEADERS = ("约束", "关系")
+MODEL_LIMIT = "右端项"
+MODEL_SEE_MACHINE = "见可用机时"
