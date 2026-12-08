@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from PyInstaller.utils.hooks import collect_all
@@ -51,8 +51,15 @@ datas: list[tuple[str, str]] = [(str(RESOURCE_PATH), "resources")]
 binaries: list[tuple[str, str]] = []
 hiddenimports: list[str] = []
 
+def _runtime_module(name: str) -> bool:
+    return "tests" not in name.split(".")
+
+
 for package in ("PySide6", "scipy", "numpy", "sklearn"):
-    package_datas, package_binaries, package_hiddenimports = collect_all(package)
+    package_datas, package_binaries, package_hiddenimports = collect_all(
+        package, include_py_files=False, filter_submodules=_runtime_module,
+        exclude_datas=["**/tests/**", "**/__pycache__/**"],
+    )
     datas.extend(package_datas)
     binaries.extend(package_binaries)
     hiddenimports.extend(package_hiddenimports)
@@ -93,7 +100,7 @@ version_file.parent.mkdir(parents=True, exist_ok=True)
 major, minor, patch, build = VERSION_PARTS
 version_file.write_text(
     f"""VSVersionInfo(
-  ffi=FFI(
+  ffi=FixedFileInfo(
     filevers=({major}, {minor}, {patch}, {build}),
     prodvers=({major}, {minor}, {patch}, {build}),
   ),
@@ -134,10 +141,21 @@ exe = EXE(
     version=str(version_file),
 )
 
+def _runtime_file(destination: str) -> bool:
+    # Dependency hooks can reintroduce development files after collect_all.
+    path = PurePosixPath(destination.replace("\\", "/").lower())
+    return (
+        "tests" not in path.parts
+        and "__pycache__" not in path.parts
+        and path.suffix not in {".py", ".pyc", ".pyo", ".log"}
+        and not any("webengine" in part for part in path.parts)
+    )
+
+
 collection = COLLECT(
     exe,
-    analysis.binaries,
-    analysis.datas,
+    [item for item in analysis.binaries if _runtime_file(item[0])],
+    [item for item in analysis.datas if _runtime_file(item[0])],
     strip=False,
     upx=False,
     upx_exclude=[],
