@@ -1,15 +1,19 @@
 """Weighted one-dimensional curve fits with explicit parameter coordinates."""
 
 from __future__ import annotations
+
 from dataclasses import replace
 from time import perf_counter
+
 import numpy as np
-from numpy.polynomial import Polynomial
 import scipy  # type: ignore[import-untyped]  # approved wheels have no type metadata
+from numpy.polynomial import Polynomial
 from scipy.optimize import least_squares  # type: ignore[import-untyped]
-from mathagent.core.lp_types import FloatArray, Variable, Issue, Metrics, SolveOptions
+
 from mathagent.core.fit_types import CurveFitProblem, FitSolution
-from ._model_data import deadline, tick, vector, bounds, ModelError, formula_issue
+from mathagent.core.lp_types import FloatArray, Issue, Metrics, SolveOptions, Variable
+
+from ._model_data import ModelError, bounds, deadline, formula_issue, tick, vector
 from .formula import Formula, FormulaError
 
 
@@ -26,9 +30,7 @@ def solve_fit(p: CurveFitProblem, options: SolveOptions | None = None) -> FitSol
         if weights.shape != x.shape:
             raise ModelError("weights", "权重长度不符")
         if np.any(weights < 0):
-            raise ModelError(
-                "weights", "权重必须非负", row=int(np.flatnonzero(weights < 0)[0])
-            )
+            raise ModelError("weights", "权重必须非负", row=int(np.flatnonzero(weights < 0)[0]))
         use = weights > 0
         if not use.any():
             raise ModelError("weights", "至少需要一个有效样本")
@@ -39,9 +41,7 @@ def solve_fit(p: CurveFitProblem, options: SolveOptions | None = None) -> FitSol
                 or isinstance(p.degree, bool)
                 or not 0 <= p.degree < min(257, int(use.sum()) + 1)
             ):
-                raise ModelError(
-                    "degree", "多项式阶数必须在有效样本支持范围内且不超过 256"
-                )
+                raise ModelError("degree", "多项式阶数必须在有效样本支持范围内且不超过 256")
             names = tuple(f"c{i}" for i in range(p.degree + 1))
         elif p.model == "exponential":
             names = ("a", "b")
@@ -63,11 +63,7 @@ def solve_fit(p: CurveFitProblem, options: SolveOptions | None = None) -> FitSol
         free = lo < hi
         warnings: list[str] = []
         backend_rss: float | None = None
-        if (
-            p.model == "polynomial"
-            and np.all(np.isneginf(lo))
-            and np.all(np.isposinf(hi))
-        ):
+        if p.model == "polynomial" and np.all(np.isneginf(lo)) and np.all(np.isposinf(hi)):
             begin = perf_counter()
             solving = True
             center = float(np.min(x[use]) * 0.5 + np.max(x[use]) * 0.5)
@@ -76,9 +72,7 @@ def solve_fit(p: CurveFitProblem, options: SolveOptions | None = None) -> FitSol
                 (x[use] - center) / span, p.degree
             )
             tick(end)
-            coef, _, rank0, singular = np.linalg.lstsq(
-                design * w[:, None], y[use] * w, rcond=None
-            )
+            coef, _, rank0, singular = np.linalg.lstsq(design * w[:, None], y[use] * w, rcond=None)
             rank = int(rank0)
             stable = Polynomial(coef)
             converted = stable(Polynomial([-center / span, 1 / span])).coef
@@ -103,9 +97,7 @@ def solve_fit(p: CurveFitProblem, options: SolveOptions | None = None) -> FitSol
                 )
             )
 
-            def evaluate(
-                z: FloatArray, samples: FloatArray
-            ) -> tuple[FloatArray, FloatArray]:
+            def evaluate(z: FloatArray, samples: FloatArray) -> tuple[FloatArray, FloatArray]:
                 tick(end)
                 all_params = initial.copy()
                 all_params[free] = z
@@ -118,9 +110,7 @@ def solve_fit(p: CurveFitProblem, options: SolveOptions | None = None) -> FitSol
                 env["x"] = samples
                 return formula.evaluate(
                     env,
-                    differentiate=tuple(
-                        n for n, flag in zip(names, free, strict=True) if flag
-                    ),
+                    differentiate=tuple(n for n, flag in zip(names, free, strict=True) if flag),
                 )
 
             samples = x[use]
@@ -188,9 +178,7 @@ def solve_fit(p: CurveFitProblem, options: SolveOptions | None = None) -> FitSol
         weighted_errors = residuals[use] * w
         rss = float(residuals[use] @ residuals[use])
         wrss = float(weighted_errors @ weighted_errors)
-        if backend_rss is not None and not np.isclose(
-            wrss, backend_rss, rtol=1e-7, atol=1e-12
-        ):
+        if backend_rss is not None and not np.isclose(wrss, backend_rss, rtol=1e-7, atol=1e-12):
             raise ValueError("复算的加权 RSS 与后端不符")
         if (
             not np.isfinite(params).all()

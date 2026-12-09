@@ -8,10 +8,9 @@ from time import perf_counter
 
 import numpy as np
 import scipy
-from scipy import sparse
-
 from mathagent.core.lp_types import Constraint, Problem, Variable
 from mathagent.solvers import solve
+from scipy import sparse
 
 from .lp_fixtures import EXPECTED, load_case
 
@@ -54,9 +53,7 @@ def make_benchmark(layout):
         n, block_size = 10_000, 10
         block = np.ones((block_size, block_size)) + np.eye(block_size)
         matrix = sparse.kron(sparse.eye(n // block_size), block, format="csr")
-        storage_bytes = (
-            matrix.data.nbytes + matrix.indices.nbytes + matrix.indptr.nbytes
-        )
+        storage_bytes = matrix.data.nbytes + matrix.indices.nbytes + matrix.indptr.nbytes
         nonzeros = matrix.nnz
     problem = Problem(
         variables=tuple(Variable(f"x{i}", lower=0.0) for i in range(n)),

@@ -1,17 +1,20 @@
 """Synchronous numerical entry point used by the worker process."""
 
 from __future__ import annotations
+
 from typing import TYPE_CHECKING, overload
 
+from mathagent.core.contracts import Problem as NamedProblem
+
 if TYPE_CHECKING:
+    from mathagent.core.fit_types import CurveFitProblem, FitSolution
     from mathagent.core.lp_types import Problem, Solution, SolveOptions
     from mathagent.core.mip_types import MixedIntegerProblem, MixedIntegerSolution
     from mathagent.core.nonlinear_types import NonlinearProblem, NonlinearSolution
-    from mathagent.core.fit_types import CurveFitProblem, FitSolution
 
 
 @overload
-def solve(problem: Problem, options: SolveOptions | None = None) -> Solution: ...
+def solve(problem: Problem | NamedProblem, options: SolveOptions | None = None) -> Solution: ...
 
 
 @overload
@@ -21,19 +24,15 @@ def solve(
 
 
 @overload
-def solve(
-    problem: NonlinearProblem, options: SolveOptions | None = None
-) -> NonlinearSolution: ...
+def solve(problem: NonlinearProblem, options: SolveOptions | None = None) -> NonlinearSolution: ...
 
 
 @overload
-def solve(
-    problem: CurveFitProblem, options: SolveOptions | None = None
-) -> FitSolution: ...
+def solve(problem: CurveFitProblem, options: SolveOptions | None = None) -> FitSolution: ...
 
 
 def solve(
-    problem: Problem | MixedIntegerProblem | NonlinearProblem | CurveFitProblem,
+    problem: Problem | NamedProblem | MixedIntegerProblem | NonlinearProblem | CurveFitProblem,
     options: SolveOptions | None = None,
 ) -> Solution | MixedIntegerSolution | NonlinearSolution | FitSolution:
     from mathagent.core.mip_types import MixedIntegerProblem
@@ -56,4 +55,6 @@ def solve(
         return solve_fit(problem, options)
     from .lp_backend import solve_lp
 
-    return solve_lp(problem, options)
+    return solve_lp(
+        problem.to_linear_problem() if isinstance(problem, NamedProblem) else problem, options
+    )

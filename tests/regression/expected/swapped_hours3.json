@@ -1,0 +1,8 @@
+{
+  "total_hours": 3.0,
+  "fixed_income": 0.0,
+  "status": "optimal",
+  "solution": { "甲": 2.0, "乙": 1.0 },
+  "objective_value": 8.0,
+  "hand_note": "表内乙排在甲前面。答案按产品编号对应：甲2乙1，写反即失败（MATLAB 小题 08 的机时3加强版）。"
+}

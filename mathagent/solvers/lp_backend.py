@@ -25,7 +25,7 @@ from .lp_verify import verify
 
 
 def _time_limit(options: SolveOptions) -> float | None:
-    value = options.time_limit_seconds
+    value: object = options.time_limit_seconds
     if isinstance(value, bool) or not isinstance(value, Real):
         return None
     try:
@@ -36,7 +36,7 @@ def _time_limit(options: SolveOptions) -> float | None:
 
 
 def _integer(value: object) -> int | None:
-    if isinstance(value, Integral) and not isinstance(value, bool):
+    if not isinstance(value, bool) and isinstance(value, Integral):
         return int(value)
     return None
 
@@ -46,9 +46,7 @@ def solve_lp(problem: Problem, options: SolveOptions | None) -> Solution:
     metrics = Metrics(backend_version=scipy.__version__)
     seconds = _time_limit(options if options is not None else SolveOptions())
     if seconds is None:
-        issue = Issue(
-            "invalid_time_limit", "time_limit_seconds", "求解时限必须为正的有限秒数。"
-        )
+        issue = Issue("invalid_time_limit", "time_limit_seconds", "求解时限必须为正的有限秒数。")
         return Solution(SolveStatus.INVALID_INPUT, metrics, issues=(issue,))
     try:
         original = compile_problem(problem)
@@ -96,13 +94,10 @@ def solve_lp(problem: Problem, options: SolveOptions | None) -> Solution:
             1: SolveStatus.LIMIT_REACHED,
             2: SolveStatus.INFEASIBLE,
             3: SolveStatus.UNBOUNDED,
-        }.get(
-            raw_status if raw_status is not None else -1, SolveStatus.NUMERICAL_FAILURE
-        )
+        }.get(raw_status if raw_status is not None else -1, SolveStatus.NUMERICAL_FAILURE)
         # SciPy 1.x maps both HiGHS ModelError (2) and Infeasible (8) to 2.
         if result.get("success") or (
-            raw_status == 2
-            and "(highs status 2:" in (metrics.raw_message or "").lower()
+            raw_status == 2 and "(highs status 2:" in (metrics.raw_message or "").lower()
         ):
             status = SolveStatus.NUMERICAL_FAILURE
         issue = Issue(
@@ -112,9 +107,7 @@ def solve_lp(problem: Problem, options: SolveOptions | None) -> Solution:
         )
         return Solution(status, metrics, issues=(issue,))
 
-    checked = verify(
-        problem, original, result.get("x"), result.get("fun"), objective_factor
-    )
+    checked = verify(problem, original, result.get("x"), result.get("fun"), objective_factor)
     metrics = replace(metrics, verify_seconds=perf_counter() - verify_start)
     status = SolveStatus.NUMERICAL_FAILURE if checked.issues else SolveStatus.OPTIMAL
     return Solution(

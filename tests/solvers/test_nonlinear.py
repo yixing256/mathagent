@@ -1,16 +1,17 @@
-from dataclasses import replace
 import pickle
+from dataclasses import replace
+
 import numpy as np
 import pytest
-from scipy.optimize import OptimizeResult
-from mathagent.core.lp_types import Variable, SolveOptions
+from mathagent.core.lp_types import SolveOptions, Variable
 from mathagent.core.nonlinear_types import (
     FormulaConstraint,
-    NonlinearProblem,
     NonlinearOptions,
+    NonlinearProblem,
 )
-from mathagent.solvers import solve, nonlinear
+from mathagent.solvers import nonlinear, solve
 from mathagent.solvers.formula import Formula, FormulaError
+from scipy.optimize import OptimizeResult
 
 
 def circle():
@@ -52,9 +53,9 @@ def test_double_well(initial):
 def test_fixed():
     p = NonlinearProblem((Variable("x", lower=2, upper=2),), [2], "x**2")
     assert solve(p).objective == pytest.approx(4)
-    assert solve(
-        replace(p, constraints=(FormulaConstraint("bad", "x", "=", 0),))
-    ).diagnostics[0].violation == pytest.approx(2)
+    assert solve(replace(p, constraints=(FormulaConstraint("bad", "x", "=", 0),))).diagnostics[
+        0
+    ].violation == pytest.approx(2)
 
 
 @pytest.mark.parametrize(
@@ -76,10 +77,7 @@ def test_invalid(updates):
 
 def test_limits():
     assert solve(circle(), SolveOptions(1e-15)).solve_status == "limit_reached"
-    assert (
-        solve(circle(), NonlinearOptions(max_iterations=1)).solve_status
-        == "limit_reached"
-    )
+    assert solve(circle(), NonlinearOptions(max_iterations=1)).solve_status == "limit_reached"
     assert solve(circle(), NonlinearOptions(ftol=0)).solve_status == "invalid_input"
 
 

@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+
 from .lp_types import Problem, Solution
 
 

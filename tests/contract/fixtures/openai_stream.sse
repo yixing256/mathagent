@@ -1,0 +1,10 @@
+data: {"choices":[{"delta":{"content":"甲可以再做"}}]}
+
+data: {"choices":[{"delta":{"content":" 1 批，"}}]}
+
+data: {"choices":[{"delta":{"content":"因为机时还剩 1。"},"finish_reason":"stop"}]}
+
+data: {"choices":[],"usage":{"prompt_tokens":48,"completion_tokens":21}}
+
+data: [DONE]
+

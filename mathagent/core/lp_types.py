@@ -8,7 +8,10 @@ from typing import Literal, TypeAlias
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
-from scipy.sparse import sparray, spmatrix  # type: ignore[import-untyped]  # No py.typed in the approved SciPy range.
+from scipy.sparse import (  # type: ignore[import-untyped]  # No py.typed in the approved SciPy range.
+    sparray,
+    spmatrix,
+)
 
 FloatArray: TypeAlias = NDArray[np.float64]
 MatrixInput: TypeAlias = ArrayLike | spmatrix | sparray

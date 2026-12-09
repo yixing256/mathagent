@@ -1,13 +1,14 @@
+import pickle
 from dataclasses import replace
 from itertools import product
-import pickle
+
 import numpy as np
 import pytest
+from mathagent.core.lp_types import Constraint, Problem, SolveOptions, Variable
+from mathagent.core.mip_types import MixedIntegerProblem
+from mathagent.solvers import mip, solve
 from scipy.optimize import OptimizeResult
 from scipy.sparse import csr_matrix
-from mathagent.core.lp_types import Problem, Variable, Constraint, SolveOptions
-from mathagent.core.mip_types import MixedIntegerProblem
-from mathagent.solvers import solve, mip
 
 
 def model():
@@ -46,13 +47,11 @@ def test_knapsack_permutation():
         7,
     )
     expected = max(
-        7 + np.dot(x, profits)
-        for x in product(range(2), repeat=3)
-        if np.dot(x, weights) <= 5
+        7 + np.dot(x, profits) for x in product(range(2), repeat=3) if np.dot(x, weights) <= 5
     )
-    assert solve(
-        MixedIntegerProblem(p, binary_ids=("a", "b", "c"))
-    ).objective == pytest.approx(expected)
+    assert solve(MixedIntegerProblem(p, binary_ids=("a", "b", "c"))).objective == pytest.approx(
+        expected
+    )
 
 
 @pytest.mark.parametrize(
@@ -105,6 +104,4 @@ def test_candidate(monkeypatch, code, x, expected):
 def test_options_and_equality():
     p = Problem((Variable("x"),), [1], [[1]], (Constraint("eq", "="),), [1])
     assert solve(MixedIntegerProblem(p, ("x",))).objective == pytest.approx(1)
-    assert (
-        solve(MixedIntegerProblem(p), SolveOptions(-1)).solve_status == "invalid_input"
-    )
+    assert solve(MixedIntegerProblem(p), SolveOptions(-1)).solve_status == "invalid_input"

@@ -1,7 +1,9 @@
 from dataclasses import dataclass, field
-from numpy.typing import ArrayLike
 from typing import Literal
-from .lp_types import Variable, FloatArray, Metrics, Issue
+
+from numpy.typing import ArrayLike
+
+from .lp_types import FloatArray, Issue, Metrics, Variable
 
 
 @dataclass(frozen=True, slots=True)

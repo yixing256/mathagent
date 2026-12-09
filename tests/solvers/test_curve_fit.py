@@ -1,18 +1,17 @@
-from dataclasses import replace
 import pickle
+from dataclasses import replace
+
 import numpy as np
 import pytest
-from scipy.optimize import OptimizeResult
 from mathagent.core.fit_types import CurveFitProblem
-from mathagent.core.lp_types import Variable, SolveOptions
-from mathagent.solvers import solve, curve_fit
+from mathagent.core.lp_types import SolveOptions, Variable
+from mathagent.solvers import curve_fit, solve
+from scipy.optimize import OptimizeResult
 
 
 def test_m11():
     r = solve(CurveFitProblem([0, 1, 2, 3], [1, 3, 5, 7]))
-    assert r.solve_status == "fitted" and r.parameters == pytest.approx(
-        {"c0": 1, "c1": 2}
-    )
+    assert r.solve_status == "fitted" and r.parameters == pytest.approx({"c0": 1, "c1": 2})
     assert r.dof == 2 and r.rss == pytest.approx(0)
     np.testing.assert_allclose(r.residuals, 0, atol=1e-12)
 
@@ -85,8 +84,7 @@ def test_invalid(updates, field):
 
 def test_expired():
     assert (
-        solve(CurveFitProblem([1, 2], [2, 3]), SolveOptions(1e-15)).solve_status
-        == "limit_reached"
+        solve(CurveFitProblem([1, 2], [2, 3]), SolveOptions(1e-15)).solve_status == "limit_reached"
     )
 
 
@@ -99,7 +97,4 @@ def test_fake_backend(monkeypatch, success, cost, expected):
         success=success, status=0, message="limit", nfev=1, cost=cost, x=[0.0, 0.0]
     )
     monkeypatch.setattr(curve_fit, "least_squares", lambda *a, **kw: raw)
-    assert (
-        solve(CurveFitProblem([0, 1], [2, 3], model="exponential")).solve_status
-        == expected
-    )
+    assert solve(CurveFitProblem([0, 1], [2, 3], model="exponential")).solve_status == expected

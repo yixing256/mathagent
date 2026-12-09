@@ -2,10 +2,9 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from scipy import sparse
-
 from mathagent.core.lp_types import Constraint, Problem, SolveStatus, Variable
 from mathagent.solvers.lp_compile import CompileError, compile_problem
+from scipy import sparse
 
 
 @pytest.fixture
@@ -84,18 +83,14 @@ def test_sign_flip_all_inequalities_preserves_borrowed_arrays(production, factor
 
 @pytest.mark.parametrize("empty", [[], np.empty((0, 2)), sparse.csr_matrix((0, 2))])
 def test_empty_constraints_keep_explicit_shape_and_bounds(production, empty):
-    compiled = compile_problem(
-        replace(production, matrix=empty, constraints=(), rhs=[])
-    )
+    compiled = compile_problem(replace(production, matrix=empty, constraints=(), rhs=[]))
     assert compiled.matrix.shape == (0, 2)
     assert compiled.A_eq is compiled.b_eq is compiled.A_ub is compiled.b_ub is None
     assert compiled.bounds.dtype == np.float64
 
 
 def test_noncanonical_sparse_input_aggregates_in_float64_without_overflow():
-    data = sparse.csr_matrix(
-        (np.array([100, 100], dtype=np.int8), [0, 0], [0, 2]), shape=(1, 1)
-    )
+    data = sparse.csr_matrix((np.array([100, 100], dtype=np.int8), [0, 0], [0, 2]), shape=(1, 1))
     problem = Problem((Variable("x"),), [1], data, (Constraint("demand", "<="),), [20])
     compiled = compile_problem(problem)
     np.testing.assert_allclose(compiled.matrix @ [1.0], [200.0])
@@ -236,9 +231,7 @@ def test_invalid_inputs_locate_source(production, updates, field, row, column, e
 
 
 def test_contradictory_bounds_have_distinct_math_status(production):
-    problem = replace(
-        production, variables=(Variable("乙"), Variable("甲", lower=2, upper=1))
-    )
+    problem = replace(production, variables=(Variable("乙"), Variable("甲", lower=2, upper=1)))
     with pytest.raises(CompileError) as exc:
         compile_problem(problem)
     assert exc.value.status is SolveStatus.INFEASIBLE

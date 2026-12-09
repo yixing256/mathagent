@@ -1,20 +1,25 @@
 """Mixed-integer linear optimization with certified incumbent handling."""
 
 from __future__ import annotations
+
 from dataclasses import replace
 from time import perf_counter
+
 import numpy as np
 import scipy  # type: ignore[import-untyped]  # approved SciPy wheels do not include typing metadata
 from scipy.optimize import Bounds, LinearConstraint, milp  # type: ignore[import-untyped]
-from mathagent.core.lp_types import Issue, Metrics, SolveOptions, SolveStatus as Status
+
+from mathagent.core.lp_types import Issue, Metrics, SolveOptions
+from mathagent.core.lp_types import SolveStatus as Status
 from mathagent.core.mip_types import (
+    Incumbent,
     MixedIntegerProblem,
     MixedIntegerSolution,
-    Incumbent,
 )
-from .lp_compile import compile_problem, CompileError
+
 from ._highs_scale import prepare_highs
 from .lp_backend import _time_limit
+from .lp_compile import CompileError, compile_problem
 from .lp_verify import verify
 
 
@@ -36,9 +41,7 @@ def solve_mip(
         ids = original.variable_ids
         domains = problem.integer_ids + problem.binary_ids
         if len(set(domains)) != len(domains) or not set(domains) <= set(ids):
-            raise CompileError(
-                Issue("invalid_domains", "integer_ids", "变量 ID 重复或不存在")
-            )
+            raise CompileError(Issue("invalid_domains", "integer_ids", "变量 ID 重复或不存在"))
         binary = set(problem.binary_ids)
         discrete = set(domains)
         mask = np.array([name in discrete for name in ids])
@@ -52,9 +55,7 @@ def solve_mip(
         if invalid.size:
             i = int(invalid[0])
             raise CompileError(
-                Issue(
-                    "empty_domain", "bounds", "整数域为空", column=i, entity_id=ids[i]
-                ),
+                Issue("empty_domain", "bounds", "整数域为空", column=i, entity_id=ids[i]),
                 Status.INFEASIBLE,
             )
         model, factor = prepare_highs(replace(original, bounds=bounds))
@@ -98,10 +99,7 @@ def solve_mip(
         2: Status.INFEASIBLE,
         3: Status.UNBOUNDED,
     }.get(raw.status, Status.NUMERICAL_FAILURE)
-    if (
-        bool(raw.success) != (raw.status == 0)
-        or "(highs status 2:" in str(raw.message).lower()
-    ):
+    if bool(raw.success) != (raw.status == 0) or "(highs status 2:" in str(raw.message).lower():
         status = Status.NUMERICAL_FAILURE
     bound = raw.get("mip_dual_bound")
     if bound is not None:
@@ -147,22 +145,14 @@ def solve_mip(
             if verified.objective is not None and not verified.issues:
                 result = replace(
                     result,
-                    metrics=replace(
-                        metrics, verify_seconds=perf_counter() - checked_at
-                    ),
-                    absolute_gap=None
-                    if bound is None
-                    else abs(verified.objective - bound),
+                    metrics=replace(metrics, verify_seconds=perf_counter() - checked_at),
+                    absolute_gap=None if bound is None else abs(verified.objective - bound),
                     diagnostics=verified.diagnostics,
                     max_violation=verified.max_violation,
                 )
                 if status == Status.LIMIT_REACHED:
-                    return replace(
-                        result, incumbent=Incumbent(verified.values, verified.objective)
-                    )
-                return replace(
-                    result, objective=verified.objective, values=verified.values
-                )
+                    return replace(result, incumbent=Incumbent(verified.values, verified.objective))
+                return replace(result, objective=verified.objective, values=verified.values)
             issue = verified.issues[0]
     return replace(
         result,

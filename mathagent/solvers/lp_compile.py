@@ -25,9 +25,7 @@ IndexArray: TypeAlias = npt.NDArray[np.intp]
 class CompileError(ValueError):
     """A numerical input issue with a zero-based source location."""
 
-    def __init__(
-        self, issue: Issue, status: SolveStatus = SolveStatus.INVALID_INPUT
-    ) -> None:
+    def __init__(self, issue: Issue, status: SolveStatus = SolveStatus.INVALID_INPUT) -> None:
         super().__init__(issue.message)
         self.issue = issue
         self.status = status
@@ -85,9 +83,7 @@ def _finite_index(values: FloatArray) -> tuple[int, ...] | None:
     for start in range(0, values.shape[0], block_rows):
         finite = np.isfinite(values[start : start + block_rows])
         if not finite.all():
-            where = tuple(
-                int(i) for i in np.unravel_index(finite.argmin(), finite.shape)
-            )
+            where = tuple(int(i) for i in np.unravel_index(finite.argmin(), finite.shape))
             return (start + where[0], *where[1:])
     return None
 
@@ -140,9 +136,7 @@ def _invalid_dtype_index(data: npt.ArrayLike) -> tuple[int, ...] | None:
     return (0,) * objects.ndim if objects.size else None
 
 
-def _matrix(
-    problem: Problem, constraint_ids: tuple[str, ...], variables: int
-) -> Matrix:
+def _matrix(problem: Problem, constraint_ids: tuple[str, ...], variables: int) -> Matrix:
     shape = (len(constraint_ids), variables)
     data = problem.matrix
     source: npt.NDArray[np.generic] | sparse.spmatrix
@@ -162,10 +156,10 @@ def _matrix(
         try:
             source = np.asarray(data)
         except (TypeError, ValueError, OverflowError) as exc:
-            if isinstance(data, (list, tuple)):
+            if isinstance(data, list | tuple):
                 for row, entries in enumerate(data):
                     if (
-                        isinstance(entries, (list, tuple, np.ndarray))
+                        isinstance(entries, list | tuple | np.ndarray)
                         and np.ndim(entries) == 1
                         and len(entries) != variables
                     ):
@@ -178,9 +172,7 @@ def _matrix(
                             min(len(entries), variables),
                             entity_id,
                         ) from exc
-            raise _fail(
-                "invalid_matrix", "matrix", "约束矩阵必须是规则的二维数组"
-            ) from exc
+            raise _fail("invalid_matrix", "matrix", "约束矩阵必须是规则的二维数组") from exc
         if shape[0] == 0 and source.shape == (0,):
             source = source.reshape(shape)
     if source.shape != shape:
@@ -241,16 +233,15 @@ def _matrix(
     bad = _finite_index(dense)
     if bad is not None:
         row, col = bad
-        raise _fail(
-            "nonfinite", "matrix", "矩阵系数必须有限", row, col, constraint_ids[row]
-        )
+        raise _fail("nonfinite", "matrix", "矩阵系数必须有限", row, col, constraint_ids[row])
     return dense
 
 
 def _bounds(problem: Problem) -> FloatArray:
     bounds = np.empty((len(problem.variables), 2), dtype=np.float64)
     for i, var in enumerate(problem.variables):
-        for side, value in enumerate((var.lower, var.upper)):
+        raw_bounds: tuple[object, object] = (var.lower, var.upper)
+        for side, value in enumerate(raw_bounds):
             open_bound = -np.inf if side == 0 else np.inf
             if value is None:
                 bounds[i, side] = open_bound
@@ -317,10 +308,11 @@ def compile_problem(problem: Problem) -> CompiledLP:
     _check_ids(constraint_ids, "constraints")
     if problem.direction not in ("min", "max"):
         raise _fail("invalid_direction", "direction", "目标方向应为 min 或 max")
-    if not isinstance(problem.constant, Real):
+    raw_constant: object = problem.constant
+    if not isinstance(raw_constant, Real):
         raise _fail("invalid_number", "constant", "目标常数必须是有限实数")
     try:
-        constant = float(problem.constant)
+        constant = float(raw_constant)
     except OverflowError as exc:
         raise _fail("nonfinite", "constant", "目标常数超出浮点范围") from exc
     if not np.isfinite(constant):
@@ -350,10 +342,10 @@ def compile_problem(problem: Problem) -> CompiledLP:
         signs = senses[ub_indices]
         if a_ub is matrix:
             a_ub = a_ub.copy()
-        if sparse.issparse(a_ub):
-            a_ub.data *= np.repeat(signs, np.diff(a_ub.indptr))
-        else:
+        if isinstance(a_ub, np.ndarray):
             np.multiply(a_ub, signs[:, None], out=a_ub)
+        else:
+            a_ub.data *= np.repeat(signs, np.diff(a_ub.indptr))
         b_ub = b_ub * signs
     sign = 1 if problem.direction == "min" else -1
     return CompiledLP(

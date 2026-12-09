@@ -95,9 +95,7 @@ def run_numeric_smoke() -> NumericSmokeReport:
 
         integer = solve(
             MixedIntegerProblem(
-                Problem(
-                    (Variable("x"),), [1], [[2]], (Constraint("cap", "<="),), [3], "max"
-                ),
+                Problem((Variable("x"),), [1], [[2]], (Constraint("cap", "<="),), [3], "max"),
                 ("x",),
             )
         )
@@ -143,8 +141,6 @@ def run_numeric_smoke() -> NumericSmokeReport:
     except Exception as exc:
         # A frozen release must report missing DLLs/imports through the same interface.
         checks.append(
-            SmokeCheck(
-                stage, False, f"{type(exc).__name__}: {exc}", perf_counter() - start
-            )
+            SmokeCheck(stage, False, f"{type(exc).__name__}: {exc}", perf_counter() - start)
         )
     return NumericSmokeReport(numpy_version, scipy_version, tuple(checks))

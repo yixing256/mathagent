@@ -1,0 +1,8 @@
+{
+  "total_hours": 3.0,
+  "fixed_income": 0.0,
+  "status": "optimal",
+  "solution": { "甲": 2.0, "乙": 1.0 },
+  "objective_value": 8.0,
+  "hand_note": "甲做满2批赚6万，剩1机时做乙1批赚2万，共8万。此时甲乙产量不同，可查行名写反。"
+}
