@@ -29,11 +29,11 @@ def main() -> int:
         from mathagent.services.solver_worker import main as run_worker
 
         return run_worker()
-    from mathagent.app.main_window import MainWindow
+    from mathagent.app.workspace_window import WorkspaceWindow
 
     app = QApplication(sys.argv)
     configure_application(app)
-    window = MainWindow()
+    window = WorkspaceWindow()
     window.show()
     return app.exec()
 

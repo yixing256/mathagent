@@ -85,6 +85,7 @@ def _error_response(run_id: str, code: str, message: str) -> JsonObject:
 
 
 def _result_response(run_id: str, solution: object) -> JsonObject:
+    from mathagent.core.dynamic_types import TimeResponse
     from mathagent.core.fit_types import FitSolution
     from mathagent.core.lp_types import Solution
     from mathagent.core.mip_types import MixedIntegerSolution
@@ -92,7 +93,7 @@ def _result_response(run_id: str, solution: object) -> JsonObject:
 
     if not isinstance(
         solution,
-        Solution | MixedIntegerSolution | NonlinearSolution | FitSolution,
+        Solution | MixedIntegerSolution | NonlinearSolution | FitSolution | TimeResponse,
     ):
         raise TypeError(f"求解器返回了不支持的结果类型: {type(solution).__name__}")
     return {

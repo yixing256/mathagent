@@ -1,35 +1,47 @@
-"""按产品 ID 展示排产 LP。表格仅为可见单元格生成文本。"""
+"""从问题描述建立连续线性模型，并编辑变量、目标与约束。"""
 
 from __future__ import annotations
 
 import math
 from dataclasses import replace
+from typing import Literal
 
-import numpy as np
 from PySide6.QtCore import (
     QAbstractTableModel,
     QModelIndex,
     QPersistentModelIndex,
     QSignalBlocker,
     Qt,
+    Signal,
 )
 from PySide6.QtWidgets import (
     QComboBox,
+    QFrame,
+    QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
     QTableView,
     QVBoxLayout,
     QWidget,
 )
 
 from mathagent.app.i18n import zh_CN as T
-from mathagent.app.views.widgets import hint_row, make_card, section_title, set_property
-from mathagent.core.contracts import Problem as NamedProblem
-from mathagent.core.lp_types import Problem
+from mathagent.app.views.widgets import hint_row, section_title, set_property
+from mathagent.services.modeling import MODEL_SCOPE, restore_request
 from mathagent.services.solve_service import SolveRequest, production_request
 
 _ROOT_INDEX = QModelIndex()
+_SENSES: dict[str, Literal["<=", ">=", "="]] = {
+    "<=": "<=",
+    ">=": ">=",
+    "=": "=",
+    "≤": "<=",
+    "≥": ">=",
+}
 
 
 def _number(text: str, row: int, field: str) -> float:
@@ -85,7 +97,7 @@ class _ModelTable(QAbstractTableModel):
         flags = super().flags(index)
         if (
             index.isValid()
-            and index.column() >= 2
+            and index.column() >= (2 if self.variables else 1)
             and (
                 self.variables
                 or (index.row(), index.column()) != (self.capacity, self.columnCount() - 1)
@@ -129,11 +141,15 @@ class _ModelTable(QAbstractTableModel):
         text = str(value).strip()
         self.edits[row, col] = text
         try:
-            self.numbers[row, col] = (
-                None
-                if self.variables and col in (2, 3) and not text
-                else _number(text, row, self._header(col))
-            )
+            if not self.variables and col == 1:
+                if text not in _SENSES:
+                    raise ValueError(T.MODEL_CON_RELATION.format(row=row + 1))
+            else:
+                self.numbers[row, col] = (
+                    None
+                    if self.variables and col in (2, 3) and not text
+                    else _number(text, row, self._header(col))
+                )
             self.errors.pop((row, col), None)
         except ValueError as exc:
             self.errors[row, col] = str(exc)
@@ -142,21 +158,82 @@ class _ModelTable(QAbstractTableModel):
 
 
 class ModelView(QWidget):
+    sentenceSubmitted = Signal(str)
+    modelChanged = Signal()
+
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self._baseline: SolveRequest | None = None
+        self._busy = False
+        self._dirty = False
+        self._revision_id = ""
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(12)
-        card, layout = make_card(T.MODEL_TITLE, T.MODEL_HINT)
+        prompt = QFrame()
+        prompt.setObjectName("card")
+        prompt_layout = QVBoxLayout(prompt)
+        prompt_layout.setContentsMargins(16, 12, 16, 12)
+        title = QLabel(T.MODEL_SENTENCE_TITLE)
+        title.setObjectName("cardTitle")
+        prompt_layout.addWidget(title)
+        self._sentence = QPlainTextEdit()
+        self._sentence.setObjectName("sentenceInput")
+        self._sentence.setAccessibleName(T.MODEL_SENTENCE_LABEL)
+        self._sentence.setPlaceholderText(T.MODEL_SENTENCE_HINT)
+        self._sentence.setFixedHeight(72)
+        title.setBuddy(self._sentence)
+        prompt_layout.addWidget(self._sentence)
+        actions = QHBoxLayout()
+        self._generate = QPushButton(T.MODEL_SENTENCE_RUN)
+        self._generate.setObjectName("buildModelButton")
+        self._example = QPushButton(T.MODEL_EXAMPLE)
+        self._example.setObjectName("loadExampleButton")
+        actions.addWidget(self._generate)
+        actions.addWidget(self._example)
+        actions.addStretch()
+        prompt_layout.addLayout(actions)
+        boundary = QLabel(MODEL_SCOPE)
+        boundary.setObjectName("hint")
+        boundary.setWordWrap(True)
+        prompt_layout.addWidget(boundary)
+        self._feedback = QLabel()
+        self._feedback.setObjectName("modelingMessage")
+        self._feedback.setWordWrap(True)
+        self._feedback.setTextFormat(Qt.TextFormat.PlainText)
+        prompt_layout.addWidget(self._feedback)
+        root.addWidget(prompt)
+        self._generate.clicked.connect(self.submit_sentence)
+        self._example.clicked.connect(lambda: self.set_model_request(production_request()))
+        self._sentence.textChanged.connect(self._update_actions)
+
+        self._editor = QFrame()
+        self._editor.setObjectName("card")
+        layout = QVBoxLayout(self._editor)
+        layout.setContentsMargins(16, 12, 16, 12)
+        header = QHBoxLayout()
+        heading = QLabel(T.MODEL_EDITOR)
+        heading.setObjectName("cardTitle")
+        header.addWidget(heading)
+        header.addStretch()
+        self._revision = QLabel()
+        self._revision.setObjectName("hint")
+        self._revision.setTextFormat(Qt.TextFormat.PlainText)
+        self._revision.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        header.addWidget(self._revision)
+        layout.addLayout(header)
         self._direction = QComboBox()
         self._direction.addItems([T.MODEL_MAX, T.MODEL_MIN])
-        layout.addWidget(hint_row(T.MODEL_OBJECTIVE, self._direction))
+        settings = QHBoxLayout()
+        settings.addWidget(hint_row(T.MODEL_OBJECTIVE, self._direction))
         self._machine, self._constant = QLineEdit(), QLineEdit()
-        layout.addWidget(hint_row(T.MODEL_MACHINE_HOURS, self._machine))
-        layout.addWidget(hint_row(T.MODEL_CONST, self._constant))
+        self._machine_row = hint_row(T.MODEL_MACHINE_HOURS, self._machine)
+        settings.addWidget(self._machine_row)
+        settings.addWidget(hint_row(T.MODEL_CONST, self._constant))
+        layout.addLayout(settings)
         self._var_table, self._con_table = QTableView(), QTableView()
-        for table, title in ((self._var_table, T.MODEL_VARS), (self._con_table, T.MODEL_CONS)):
-            layout.addWidget(section_title(title))
+        for table, label in ((self._var_table, T.MODEL_VARS), (self._con_table, T.MODEL_CONS)):
+            layout.addWidget(section_title(label))
             table.verticalHeader().setVisible(False)
             table.setMinimumHeight(88)
             table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
@@ -164,14 +241,93 @@ class ModelView(QWidget):
         self._error = QLabel()
         self._error.setObjectName("hint")
         self._error.setWordWrap(True)
+        self._error.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self._error)
-        root.addWidget(card)
+        root.addWidget(self._editor)
         root.addStretch(1)
-        self._show_request(production_request(), 0)
-        self._machine.textChanged.connect(self.validate)
-        self._constant.textChanged.connect(self.validate)
+        self.clear_model()
+        self._machine.textChanged.connect(self._changed)
+        self._constant.textChanged.connect(self._changed)
+        self._direction.currentIndexChanged.connect(self._changed)
 
-    def _show_request(self, request: SolveRequest, capacity: int) -> None:
+    @property
+    def revision_id(self) -> str:
+        return self._revision_id
+
+    @property
+    def model_shape(self) -> tuple[int, int]:
+        if self._baseline is None:
+            return 0, 0
+        return len(self._baseline.variables), len(self._baseline.constraints)
+
+    def set_revision_id(self, revision_id: str) -> None:
+        self._revision_id = revision_id
+        self._dirty = False
+        self._update_revision()
+
+    def _update_revision(self) -> None:
+        text = (
+            T.MODEL_REVISION.format(revision=self._revision_id)
+            if self._revision_id
+            else T.MODEL_DRAFT
+        )
+        self._revision.setText(T.MODEL_EDITED.format(revision=text) if self._dirty else text)
+
+    def clear_model(self) -> None:
+        self._baseline = None
+        self.set_revision_id("")
+        self._var_table.setModel(None)
+        self._con_table.setModel(None)
+        self._sentence.clear()
+        self._editor.hide()
+        self._example.show()
+        self.set_modeling_message(T.MODEL_EMPTY)
+        self._update_actions()
+        self.modelChanged.emit()
+
+    def _update_actions(self) -> None:
+        self._generate.setEnabled(not self._busy and bool(self._sentence.toPlainText().strip()))
+        self._example.setEnabled(not self._busy)
+
+    def submit_sentence(self) -> None:
+        sentence = self._sentence.toPlainText().strip()
+        if self._busy or not sentence:
+            return
+        if self._dirty:
+            confirm = QMessageBox.question(
+                self,
+                T.MODEL_REPLACE_TITLE,
+                T.MODEL_REPLACE_MESSAGE,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if confirm != QMessageBox.StandardButton.Yes:
+                return
+        self.sentenceSubmitted.emit(sentence)
+
+    def set_modeling_message(self, text: str) -> None:
+        self._feedback.setText(text)
+        self._feedback.setVisible(bool(text))
+
+    def set_modeling_busy(self, busy: bool) -> None:
+        self._busy = busy
+        self._sentence.setReadOnly(busy)
+        self._editor.setEnabled(not busy)
+        self._update_actions()
+
+    def _changed(self) -> None:
+        self._dirty = True
+        self.validate()
+        self._update_revision()
+        self.modelChanged.emit()
+
+    def set_model_request(self, request: SolveRequest, revision_id: str = "") -> None:
+        capacities = [
+            i
+            for i, row in enumerate(request.constraints)
+            if row.id in {"机时", "总机时"} and row.unit in {"机时", "小时"}
+        ]
+        capacity = capacities[0] if len(capacities) == 1 else -1
         self._baseline, self._capacity = request, capacity
         # Keep both old Qt models alive until the views point at their replacements.
         variables = _ModelTable(request, capacity, variable_table=True)
@@ -179,53 +335,52 @@ class ModelView(QWidget):
         self._var_table.setModel(variables)
         self._con_table.setModel(limits)
         self._variables, self._limits = variables, limits
-        self._direction.setCurrentIndex(0 if request.direction == "max" else 1)
-        with QSignalBlocker(self._machine), QSignalBlocker(self._constant):
-            self._machine.setText(str(request.rhs[capacity]))
+        with (
+            QSignalBlocker(self._direction),
+            QSignalBlocker(self._machine),
+            QSignalBlocker(self._constant),
+        ):
+            self._direction.setCurrentIndex(0 if request.direction == "max" else 1)
+            self._machine.setText(str(request.rhs[capacity]) if capacity >= 0 else "")
             self._constant.setText(str(request.constant))
-        variables.dataChanged.connect(self.validate)
-        limits.dataChanged.connect(self.validate)
+        self._machine_row.setVisible(capacity >= 0)
+        self._editor.show()
+        self._example.hide()
+        self.set_modeling_message("")
+        self.set_revision_id(revision_id)
+        variables.dataChanged.connect(self._changed)
+        limits.dataChanged.connect(self._changed)
         self.validate()
+        self.modelChanged.emit()
 
-    def set_imported_model(self, model: NamedProblem) -> None:
-        self.set_saved_model(model.to_linear_problem())
+    def set_imported_model(self, model: object) -> None:
+        self.set_saved_model(model)
 
     def set_saved_model(self, problem: object) -> bool:
-        """有一个机时行的排产 LP 可重开，包括 A 以额外约束记录的产品上限。"""
-        if not isinstance(problem, Problem):
+        """接收旧调用方传来的 LP。生产工作台在后台调用 restore_request。"""
+        try:
+            request = restore_request(problem)
+        except ValueError as exc:
+            self.set_modeling_message(str(exc))
             return False
-        capacity = [i for i, row in enumerate(problem.constraints) if row.unit in {"小时", "机时"}]
-        if len(capacity) != 1 or not problem.variables:
-            return False
-        objective, rhs = np.asarray(problem.objective), np.asarray(problem.rhs)
-        matrix = np.asarray(
-            problem.matrix.toarray() if hasattr(problem.matrix, "toarray") else problem.matrix
-        )
-        n, m = len(problem.variables), len(problem.constraints)
-        if objective.shape != (n,) or rhs.shape != (m,) or matrix.shape != (m, n):
-            return False
-        self._show_request(
-            SolveRequest(
-                problem.variables,
-                tuple(objective),
-                tuple(map(tuple, matrix)),
-                problem.constraints,
-                tuple(rhs),
-                problem.direction,
-                problem.constant,
-                problem.objective_unit,
-            ),
-            capacity[0],
-        )
+        self.set_model_request(request)
         return True
 
     def validate(self) -> bool:
+        if self._baseline is None:
+            return False
         errors = self._variables.errors or self._limits.errors
         error = next(iter(errors.values()), "")
         if not error:
             try:
-                _number(self._machine.text(), self._capacity, T.MODEL_MACHINE_HOURS)
+                if self._capacity >= 0:
+                    _number(self._machine.text(), self._capacity, T.MODEL_MACHINE_HOURS)
                 _number(self._constant.text(), 0, T.MODEL_CONST)
+                for row, variable in enumerate(self._baseline.variables):
+                    lower = self._variables.numbers.get((row, 2), variable.lower)
+                    upper = self._variables.numbers.get((row, 3), variable.upper)
+                    if lower is not None and upper is not None and lower > upper:
+                        raise ValueError(T.MODEL_VAR_BOUNDS.format(name=variable.id))
             except ValueError as exc:
                 error = str(exc)
         self._error.setText(T.MODEL_INVALID + error if error else T.MODEL_VALID)
@@ -235,9 +390,11 @@ class ModelView(QWidget):
         return not error
 
     def to_request(self) -> tuple[SolveRequest | None, str]:
+        base = self._baseline
+        if base is None:
+            return None, T.MODEL_EMPTY
         if not self.validate():
             return None, self._error.text()
-        base = self._baseline
         variables, objective = base.variables, base.objective
         if self._variables.numbers:
             vs, obj = list(variables), list(objective)
@@ -250,7 +407,12 @@ class ModelView(QWidget):
                     obj[row] = value
             variables, objective = tuple(vs), tuple(obj)
         rhs = list(base.rhs)
-        rhs[self._capacity] = float(self._machine.text())
+        constraints = list(base.constraints)
+        for (row, col), raw_sense in self._limits.edits.items():
+            if col == 1:
+                constraints[row] = replace(constraints[row], sense=_SENSES[raw_sense])
+        if self._capacity >= 0:
+            rhs[self._capacity] = float(self._machine.text())
         changed_rows: dict[int, list[float]] = {}
         for (row, col), value in self._limits.numbers.items():
             if value is None:
@@ -269,6 +431,7 @@ class ModelView(QWidget):
             variables=variables,
             objective=objective,
             matrix=tuple(matrix),
+            constraints=tuple(constraints),
             rhs=tuple(rhs),
             direction="max" if self._direction.currentIndex() == 0 else "min",
             constant=float(self._constant.text()),

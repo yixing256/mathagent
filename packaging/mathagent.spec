@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import os
+from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -48,6 +50,14 @@ if missing:
     raise SystemExit("发布入口或资源尚未由 UI 角色交付，拒绝生成不完整程序：" + ", ".join(missing))
 
 datas: list[tuple[str, str]] = [(str(RESOURCE_PATH), "resources")]
+# Only the reviewed public address list may ship. Never collect settings or credentials.
+if os.environ.get("LOCALAPPDATA"):
+    catalog = Path(os.environ["LOCALAPPDATA"]) / "MathAgent" / "official" / "provider-presets.json"
+    if catalog.is_file():
+        digest = sha256(catalog.read_bytes()).hexdigest()
+        if digest != "b562fa608c83c1dc61b2a7758c66df293aa322987e51a036f987af04d43c5b14":
+            raise SystemExit("供应商预设表与已核验的官方配置不一致，请检查发布输入。")
+        datas.append((str(catalog), "resources"))
 binaries: list[tuple[str, str]] = []
 hiddenimports: list[str] = []
 

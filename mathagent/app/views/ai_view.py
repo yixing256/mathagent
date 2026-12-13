@@ -25,6 +25,7 @@ from mathagent.services.api import (
     run_from_record,
 )
 from mathagent.services.project_store import ProjectStore
+from mathagent.services.providers import Connection, provider_client
 
 
 class _ExplainThread(QThread):
@@ -39,14 +40,20 @@ class _ExplainThread(QThread):
         model: str,
         preview: str,
         parent: QWidget,
+        connection: Connection | None = None,
     ) -> None:
         super().__init__(parent)
         self.store, self.record = store, record
         self.protocol, self.model, self.preview = protocol, model, preview
+        self.connection = connection
 
     def run(self) -> None:
         try:
-            client = build_client(self.protocol, self.model or None, store=KeyringStore())
+            client = (
+                provider_client(self.connection)
+                if self.connection
+                else build_client(self.protocol, self.model or None, store=KeyringStore())
+            )
             service = ExplainService(client)
             request = service.build_request(run_from_record(self.record))
             if request.messages[0].text != self.preview:
@@ -61,7 +68,7 @@ class _ExplainThread(QThread):
             )
             self.completed.emit(result.user_message or T.AI_SAVED)
         except Exception as error:
-            self.completed.emit(str(error))
+            self.completed.emit(getattr(error, "user_message", "解读失败，请检查供应商和模型设置"))
 
 
 class AiView(QWidget):
@@ -72,6 +79,7 @@ class AiView(QWidget):
         self._store: ProjectStore | None = None
         self._record: RunRecord | None = None
         self._worker: _ExplainThread | None = None
+        self.connection: Connection | None = None
         root = QVBoxLayout(self)
         card, layout = make_card(T.AI_TITLE, T.AI_HINT)
         self._summary = QPlainTextEdit()
@@ -128,6 +136,7 @@ class AiView(QWidget):
             self._model.text().strip(),
             self._summary.toPlainText(),
             self,
+            self.connection,
         )
         self._worker = worker
         self._answer.clear()

@@ -11,8 +11,10 @@ import time
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from . import anthropic_adapter, openai_adapter
+from .capability import Capabilities
 from .contracts import ChunkKind, FinishReason, LLMChunk, LLMRequest, LLMResponse, Usage
 from .errors import LLMError, LLMErrorCode, UnsupportedCapability
 from .profiles import ProviderProfile, base_url_from_env, capabilities_for
@@ -60,6 +62,11 @@ def _endpoint(profile: ProviderProfile, base_url: str) -> str:
     # 否则会变成 .../chat/completions/chat/completions，被服务端当成路径写错。
     if base.endswith(suffix):
         return base
+    # Preserve the path conventions of previously saved generic connections.
+    if profile.name.startswith("custom-") and not urlsplit(base).path:
+        return base + "/v1" + suffix
+    if profile.protocol == "anthropic" and base.endswith("/anthropic"):
+        return base + "/v1/messages"
     return base + suffix
 
 
@@ -78,11 +85,8 @@ class LLMClient:
         self._env = env or {}
         self._allow_local = allow_insecure_local
         self.store = store
-        # 关掉推理模型的思考：这类任务不需要它，而它会把输出 token 抬到 6-8 倍。
-        # auto = 先带着字段发；服务不认（400）就自动退回不带，之后一直不带。
         mode = thinking or self._env.get("MATHAGENT_LLM_THINKING") or "auto"
         self._thinking_mode = mode.lower()
-        self._thinking_rejected = False
         # 整条流的总预算：空闲超时只防"卡住不动"，防不了"每 299 秒吐一个字"。
         self._total_budget = _positive_float(
             self._env.get("MATHAGENT_LLM_TOTAL_TIMEOUT_S"), TOTAL_STREAM_BUDGET
@@ -109,7 +113,7 @@ class LLMClient:
             user_message="还没有配置密钥，请在设置里填写。",
         )
 
-    def _capabilities_for(self, request: LLMRequest) -> None:
+    def _capabilities_for(self, request: LLMRequest) -> Capabilities:
         if not request.model.strip():
             # 空模型名发出去，服务端只会回一段英文报错；在本地拦住更好解释。
             raise LLMError(
@@ -125,6 +129,7 @@ class LLMClient:
             caps.require("tools")
         if request.response_format is not None:
             caps.require("json_mode")
+        return caps
 
     # ---- 流式 ----
     def stream(
@@ -133,12 +138,12 @@ class LLMClient:
         if should_stop is not None and should_stop():
             # 用户已经点了停止：连请求都不要发，别白花一次调用。
             raise LLMError(LLMErrorCode.CANCELED, "stopped before sending the request")
-        self._capabilities_for(request)
+        caps = self._capabilities_for(request)
+        extra = self._thinking_extra(caps)
         base_url, api_key = self.resolve()
         url = _endpoint(self.profile, base_url)
         headers = _headers(self.profile, api_key)
         builder = anthropic_adapter if self.profile.protocol == "anthropic" else openai_adapter
-        extra = self._thinking_extra()
         payload = builder.build_payload(request, self.profile, stream=True, extra=extra)
 
         attempt = 0
@@ -175,12 +180,6 @@ class LLMClient:
             except LLMError as exc:
                 if emitted:
                     raise
-                # 服务不认「关思考」这个字段：这不是故障，去掉它重发一次。
-                if extra is not None and exc.code is LLMErrorCode.INVALID_REQUEST:
-                    self._thinking_rejected = True
-                    extra = None
-                    payload = builder.build_payload(request, self.profile, stream=True, extra=None)
-                    continue
                 if not exc.retryable or attempt >= MAX_RETRIES:
                     raise
                 if time.monotonic() - started > self._total_budget:
@@ -197,16 +196,15 @@ class LLMClient:
                 self.transport.wait(delay, stopped_or_expired)
                 attempt += 1
 
-    def _thinking_extra(self) -> dict[str, Any] | None:
-        """要不要带「关闭思考」的私有字段（只对 OpenAI 兼容协议有意义）。"""
-        if self.profile.protocol != "openai" or self._thinking_rejected:
+    def _thinking_extra(self, caps: Capabilities) -> dict[str, Any] | None:
+        """仅向声明支持该开关的 OpenAI 兼容模型发送私有字段。"""
+        if self._thinking_mode == "never":
             return None
-        mode = self._thinking_mode
-        if mode == "never":
+        if self._thinking_mode == "on":
+            caps.require("thinking")
+        if self.profile.protocol != "openai" or not caps.supports("thinking"):
             return None
-        if mode == "on":
-            return {"thinking": {"type": "enabled"}}
-        return {"thinking": {"type": "disabled"}}
+        return {"thinking": {"type": "enabled" if self._thinking_mode == "on" else "disabled"}}
 
     # ---- 非流式（同一条链路，只是把整段当一个 text_delta）----
     def complete(

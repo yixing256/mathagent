@@ -133,6 +133,37 @@ ANTHROPIC_COMPATIBLE = ProviderProfile(
 )
 
 
+def workbench_profile(name: str, protocol: str, models: tuple[str, ...] = ()) -> ProviderProfile:
+    """Give each saved provider its own environment and protocol capability defaults."""
+    if protocol not in ("openai", "anthropic"):
+        raise LLMError(LLMErrorCode.INVALID_REQUEST, "unknown provider protocol")
+    suffix = name.upper().replace("-", "_")
+    return ProviderProfile(
+        name=name,
+        protocol=protocol,
+        api_key_env=f"MATHAGENT_LLM_API_KEY_{suffix}",
+        base_url_env=f"MATHAGENT_LLM_BASE_URL_{suffix}",
+        default_model=models[0] if models else "",
+        models=models,
+        defaults={"max_tokens": 8192},
+        capabilities=(
+            ANTHROPIC_PROTOCOL_DEFAULTS if protocol == "anthropic" else OPENAI_PROTOCOL_DEFAULTS
+        ),
+    )
+
+
+_DEEPSEEK_MODELS = ("deepseek-flash", "deepseek-v4-pro")
+_QWEN_MODELS = ("qwen-plus", "qwen-flash", "qwen3.7-plus", "qwen4-max")
+WORKBENCH_PROFILES = (
+    workbench_profile("deepseek", "openai", _DEEPSEEK_MODELS),
+    workbench_profile("qwen", "openai", _QWEN_MODELS),
+    workbench_profile("deepseek-anthropic", "anthropic", _DEEPSEEK_MODELS),
+    workbench_profile("qwen-anthropic", "anthropic", _QWEN_MODELS),
+    OPENAI_COMPATIBLE,
+    ANTHROPIC_COMPATIBLE,
+)
+
+
 _PREFIX_BOUNDARIES = "-._:/"
 
 

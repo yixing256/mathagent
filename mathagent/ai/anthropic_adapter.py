@@ -70,6 +70,11 @@ def build_payload(
         payload["temperature"] = request.temperature
     if request.stop and caps.supports("stop"):
         payload["stop_sequences"] = list(request.stop)
+    if request.tools and caps.supports("tools"):
+        payload["tools"] = [
+            {"name": tool.name, "description": tool.description, "input_schema": tool.parameters}
+            for tool in request.tools
+        ]
     if extra:
         payload.update(dict(extra))
     return payload
@@ -104,6 +109,7 @@ def parse_stream(lines: Iterable[str]) -> Iterator[LLMChunk]:
     """命名事件 + data 行成对出现；空行是事件结束。"""
     event = ""
     finished = False
+    tool_indices: dict[int, int] = {}
     for line in lines:
         line = line.rstrip("\r")
         if not line.strip():
@@ -128,10 +134,15 @@ def parse_stream(lines: Iterable[str]) -> Iterator[LLMChunk]:
         if event == "content_block_start":
             block = _object_field(data, "content_block")
             if block.get("type") == "tool_use":
+                index = data.get("index")
+                if type(index) is not int or index < 0 or index in tool_indices:
+                    raise LLMError(LLMErrorCode.PROTOCOL, "invalid tool block index")
+                # Content indices also count preceding text or thinking blocks.
+                tool_indices[index] = len(tool_indices)
                 yield LLMChunk(
                     ChunkKind.TOOL_DELTA,
                     tool_call={
-                        "index": data.get("index"),
+                        "index": tool_indices[index],
                         "id": block.get("id"),
                         "name": block.get("name"),
                     },
@@ -151,10 +162,13 @@ def parse_stream(lines: Iterable[str]) -> Iterator[LLMChunk]:
             ):
                 yield LLMChunk(ChunkKind.TEXT_DELTA, text=delta["text"])
             elif delta.get("type") == "input_json_delta":
+                index = data.get("index")
+                if type(index) is not int or index not in tool_indices:
+                    raise LLMError(LLMErrorCode.PROTOCOL, "tool delta without matching block")
                 yield LLMChunk(
                     ChunkKind.TOOL_DELTA,
                     tool_call={
-                        "index": data.get("index"),
+                        "index": tool_indices[index],
                         "arguments": delta.get("partial_json", ""),
                     },
                 )

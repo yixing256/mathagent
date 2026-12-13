@@ -16,6 +16,7 @@ from scipy import sparse  # type: ignore[import-untyped]  # SciPy lacks stubs he
 
 from mathagent.core.contracts import JsonObject, JsonValue
 from mathagent.core.contracts import Problem as NamedProblem
+from mathagent.core.dynamic_types import DynamicModel, TimeResponse
 from mathagent.core.fit_types import CurveFitProblem, FitSolution
 from mathagent.core.lp_types import (
     Constraint,
@@ -42,9 +43,11 @@ from mathagent.core.nonlinear_types import (
 
 MODEL_CODEC_VERSION = 1
 
-Model: TypeAlias = Problem | MixedIntegerProblem | NonlinearProblem | CurveFitProblem
+Model: TypeAlias = Problem | MixedIntegerProblem | NonlinearProblem | CurveFitProblem | DynamicModel
 ModelInput: TypeAlias = Model | NamedProblem
-AnySolution: TypeAlias = Solution | MixedIntegerSolution | NonlinearSolution | FitSolution
+AnySolution: TypeAlias = (
+    Solution | MixedIntegerSolution | NonlinearSolution | FitSolution | TimeResponse
+)
 AnyOptions: TypeAlias = SolveOptions | NonlinearOptions
 ConstraintSense: TypeAlias = Literal["<=", ">=", "="]
 
@@ -474,6 +477,12 @@ def _decode_fit(value: object) -> CurveFitProblem:
 
 def encode_model(problem: ModelInput) -> JsonObject:
     """Normalize named CSV models and encode the solver-ready model."""
+    if isinstance(problem, DynamicModel):
+        return {
+            "kind": "dynamic_model",
+            "schema_version": MODEL_CODEC_VERSION,
+            "model": problem.document(),
+        }
     if isinstance(problem, NamedProblem):
         problem = problem.to_linear_problem()
     if isinstance(problem, MixedIntegerProblem):
@@ -500,7 +509,7 @@ def encode_model(problem: ModelInput) -> JsonObject:
 
 
 def decode_model(payload: object) -> Model:
-    """Safely reconstruct one of E's four public model dataclasses."""
+    """Reconstruct a supported numerical model."""
     version = _integer(
         _required(payload, "schema_version", field="problem"),
         field="problem.schema_version",
@@ -508,6 +517,11 @@ def decode_model(payload: object) -> Model:
     if version != MODEL_CODEC_VERSION:
         raise ModelCodecError(f"不支持的模型版本: {version}")
     kind = _text(_required(payload, "kind", field="problem"), field="problem.kind")
+    if kind == "dynamic_model":
+        try:
+            return DynamicModel.parse(_required(payload, "model", field="problem"))
+        except (ValueError, OverflowError) as error:
+            raise ModelCodecError(str(error)) from error
     if kind == "linear_problem":
         return _decode_linear_problem(payload)
     if kind == "mixed_integer_problem":
@@ -986,7 +1000,13 @@ def _decode_fit_solution(value: object) -> FitSolution:
 
 
 def encode_solution(solution: AnySolution) -> JsonObject:
-    """Encode one of E's four public solution dataclasses."""
+    """Encode one supported solver result."""
+    if isinstance(solution, TimeResponse):
+        return {
+            "kind": "time_response",
+            "schema_version": MODEL_CODEC_VERSION,
+            "response": solution.document(),
+        }
     if isinstance(solution, MixedIntegerSolution):
         return {
             "schema_version": MODEL_CODEC_VERSION,
@@ -1015,7 +1035,7 @@ def encode_solution(solution: AnySolution) -> JsonObject:
 
 
 def decode_solution(payload: object) -> AnySolution:
-    """Safely reconstruct one of E's four public solution dataclasses."""
+    """Reconstruct one supported solver result."""
     version = _integer(
         _required(payload, "schema_version", field="solution"),
         field="solution.schema_version",
@@ -1023,6 +1043,11 @@ def decode_solution(payload: object) -> AnySolution:
     if version != MODEL_CODEC_VERSION:
         raise ModelCodecError(f"不支持的结果版本: {version}")
     kind = _text(_required(payload, "kind", field="solution"), field="solution.kind")
+    if kind == "time_response":
+        try:
+            return TimeResponse.parse(_required(payload, "response", field="solution"))
+        except (ValueError, OverflowError) as error:
+            raise ModelCodecError(str(error)) from error
     if kind == "linear_solution":
         return _decode_linear_solution(payload)
     if kind == "mixed_integer_solution":

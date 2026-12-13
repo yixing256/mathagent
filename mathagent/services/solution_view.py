@@ -109,6 +109,16 @@ def run_from_solution(
     `goal` 不给时按 `problem.direction` 编一句中性的目标描述——E 的 Problem
     里没有目标那句話，只有方向与系数。
     """
+    from mathagent.core.dynamic_types import TimeResponse
+
+    if isinstance(solution, TimeResponse):
+        return {
+            "run_id": run_id,
+            "status": "simulated",
+            "objective_text": "模拟动态系统的时域响应",
+            "values": {"目标": solution.target, "输出终值": solution.output[-1]},
+            "details": [f"采样点数 {len(solution.time)}"],
+        }
     model = _attr(problem, "linear", problem)
     fit = _attr(model, "parameters") is not None or _attr(solution, "parameters") is not None
     variables = _attr(model, "parameters" if fit else "variables", ())

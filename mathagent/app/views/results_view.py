@@ -36,14 +36,18 @@ from mathagent.app.views.widgets import (
     status_pill,
 )
 from mathagent.core.contracts import ProjectManifest, RunRecord
-from mathagent.core.fit_types import FitSolution
+from mathagent.core.dynamic_types import TimeResponse
+from mathagent.core.fit_types import CurveFitProblem, FitPlot, FitSolution
 from mathagent.core.lp_types import Diagnostic, Solution
 from mathagent.services.explain_result import summary_line
 from mathagent.services.export import export_run_csv, export_run_json, export_target
 from mathagent.services.model_codec import AnySolution, decode_model, decode_solution
+from mathagent.services.model_script import fit_plot
 from mathagent.services.project_store import ProjectStore
 from mathagent.services.solution_view import run_from_solution
+from mathagent.viz.fit_chart import FitChart
 from mathagent.viz.result_plot import BarChart, BarSeries, save_png, value_series
+from mathagent.viz.time_response import TimeResponseChart
 
 _Result = TypeVar("_Result")
 
@@ -110,8 +114,15 @@ class ResultsView(QWidget):
 
         self._chart = BarChart()
         layout.addWidget(self._chart)
+        self._response_chart = TimeResponseChart()
+        layout.addWidget(self._response_chart)
+        self._response_chart.hide()
+        self._fit_chart = FitChart()
+        self._fit_chart.hide()
+        layout.addWidget(self._fit_chart)
 
-        layout.addWidget(section_title(T.RUN_DIAGNOSTICS))
+        self._diag_title = section_title(T.RUN_DIAGNOSTICS)
+        layout.addWidget(self._diag_title)
         self._diag = QTableWidget()
         self._diag.setColumnCount(len(DIAG_HEADERS))
         self._diag.setHorizontalHeaderLabels(list(DIAG_HEADERS))
@@ -223,18 +234,31 @@ class ResultsView(QWidget):
         if not run_id or store is None:
             return
 
-        def load() -> tuple[RunRecord, AnySolution | None, str]:
+        def load() -> tuple[RunRecord, AnySolution | None, str, FitPlot | None]:
             record = store.load_run(run_id)
             solution = decode_solution(record.solution) if record.solution is not None else None
+            problem = decode_model(record.problem)
             view = run_from_solution(
-                decode_model(record.problem),
+                problem,
                 solution if solution is not None else {"solve_status": record.status},
                 run_id,
             )
-            return record, solution, summary_line(view)
+            plot = None
+            if (
+                isinstance(problem, CurveFitProblem)
+                and problem.model == "custom"
+                and isinstance(solution, FitSolution)
+                and solution.solve_status == "fitted"
+            ):
+                try:
+                    plot = fit_plot(problem, solution.parameters)
+                except (ValueError, ArithmeticError):
+                    # A formula can be defined at every observation but not between them.
+                    plot = None
+            return record, solution, summary_line(view), plot
 
-        def display(data: tuple[RunRecord, AnySolution | None, str]) -> None:
-            record, solution, self._summary = data
+        def display(data: tuple[RunRecord, AnySolution | None, str, FitPlot | None]) -> None:
+            record, solution, self._summary, plot = data
             self._record = record
             if solution is None:
                 self._message.setText(record.error or record.status)
@@ -242,6 +266,10 @@ class ResultsView(QWidget):
                 self._set_kpi(self._kpi_status, record.status)
             else:
                 self.set_solution(run_id, solution)
+                if plot:
+                    self._chart.hide()
+                    self._fit_chart.show()
+                    self._fit_chart.display(plot)
             self._export_csv.setEnabled(True)
             self._export_json.setEnabled(True)
             self.runSelected.emit(run_id)
@@ -255,6 +283,7 @@ class ResultsView(QWidget):
         self._summary = ""
         self._diag.setRowCount(0)
         self._chart.set_series(BarSeries((), ()))
+        self._set_response_layout(False)
         for card in (self._kpi_objective, self._kpi_status, self._kpi_iter, self._kpi_violation):
             self._set_kpi(card, "—")
         for button in (self._export_csv, self._export_json, self._export_png):
@@ -285,11 +314,28 @@ class ResultsView(QWidget):
 
     def set_solution(self, run_id: str, solution: AnySolution) -> None:
         self._solution = solution
+        self._set_response_layout(isinstance(solution, TimeResponse))
+        if isinstance(solution, TimeResponse):
+            self._response_chart.set_response(solution)
+            self._set_kpi(self._kpi_objective, _fmt(solution.target))
+            self._set_kpi(self._kpi_status, _fmt(solution.output[-1]))
+            self._set_kpi(self._kpi_iter, _fmt(solution.scores.get("overshoot")))
+            self._set_kpi(self._kpi_violation, _fmt(solution.scores.get("settling_time")))
+            self._export_png.setEnabled(True)
+            self._set_pill(self._pill, "仿真完成", "ok")
+            self._message.setText(f"时域轨迹 · {len(solution.time)} 个采样点 · {run_id}")
+            set_property(self._message, "state", "ok")
+            return
         valid = solution.solve_status in ("optimal", "fitted", "local_converged")
         if isinstance(solution, FitSolution):
-            objective = None
+            objective = solution.rss
             values = solution.parameters
             diagnostics: tuple[Diagnostic, ...] = ()
+            caption = cast(QLabel | None, self._kpi_objective.findChild(QLabel, "kpiLabel"))
+            if caption is not None:
+                caption.setText("残差平方和")
+            self._diag_title.hide()
+            self._diag.hide()
         else:
             objective = solution.objective
             values = solution.values
@@ -311,6 +357,22 @@ class ResultsView(QWidget):
             self._message.setText(" · ".join([text, *(issue.message for issue in solution.issues)]))
             set_property(self._message, "state", "warn")
             self._set_pill(self._pill, str(solution.solve_status), "warn")
+
+    def _set_response_layout(self, dynamic: bool) -> None:
+        self._fit_chart.hide()
+        self._chart.setVisible(not dynamic)
+        self._response_chart.setVisible(dynamic)
+        self._diag_title.setVisible(not dynamic)
+        self._diag.setVisible(not dynamic)
+        cards = (self._kpi_objective, self._kpi_status, self._kpi_iter, self._kpi_violation)
+        captions = (
+            ("目标", "输出终值", "超调量", "调节时间 / s")
+            if dynamic
+            else (T.RUN_KPI_OBJECTIVE, T.RUN_KPI_STATUS, T.RUN_KPI_ITER, T.RUN_KPI_VIOLATION)
+        )
+        for card, caption in zip(cards, captions, strict=True):
+            label = cast(QLabel, card.findChild(QLabel, "kpiLabel"))
+            label.setText(caption)
 
     def _render_diagnostics(self, diagnostics: tuple[Diagnostic, ...]) -> None:
         self._diag.setRowCount(len(diagnostics))
@@ -344,7 +406,13 @@ class ResultsView(QWidget):
             return
         # A native save dialog has its own event loop. Keep the selected run
         # and chart together even if a new calculation finishes in the dialog.
-        image = self._chart.grab().toImage() if extension == "png" else None
+        chart: QWidget = (
+            self._response_chart if isinstance(self._solution, TimeResponse) else self._chart
+        )
+        if not self._fit_chart.isHidden():
+            chart = self._fit_chart
+            self._fit_chart.motion.setCurrentTime(self._fit_chart.motion.duration())
+        image = chart.grab().toImage() if extension == "png" else None
         path, _ = QFileDialog.getSaveFileName(
             self,
             f"导出 {extension.upper()}",
