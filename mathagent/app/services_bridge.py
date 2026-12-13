@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from itertools import count
 from pathlib import Path
 from threading import Event
-from typing import cast
+from typing import TypeVar, cast
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 
-from mathagent.core.contracts import ImportSpec, TaskSnapshot, TaskState
+from mathagent.core.contracts import ImportSpec, JsonObject, TaskSnapshot, TaskState
 from mathagent.core.lp_types import SolveOptions
 from mathagent.services.model_codec import AnySolution, ModelInput
 from mathagent.services.model_templates.production import ProductionImport, import_production
@@ -59,6 +60,7 @@ class SolveBridge(QObject):
         *,
         run_id: str | None = None,
         store: ProjectStore | None = None,
+        input_snapshot: JsonObject | None = None,
     ) -> str:
         previous = self._current
         if previous is not None and not self.cancel():
@@ -87,6 +89,7 @@ class SolveBridge(QObject):
                         task_id=task_id,
                         run_id=final.run_id,
                         options=options,
+                        input_snapshot=input_snapshot,
                         status=final.state,
                         error=final.error,
                         make_current=(
@@ -96,6 +99,7 @@ class SolveBridge(QObject):
                 except Exception as error:
                     return replace(
                         final,
+                        run_id="",  # No persisted run to select in project history.
                         state=TaskState.FAILED,
                         solution=None,
                         error=f"保存运行记录失败：{error}",
@@ -141,6 +145,77 @@ class SolveBridge(QObject):
         self._writer.shutdown()
         self._current = None
         self._pending.clear()
+
+
+_Result = TypeVar("_Result")
+
+
+class _JobSignals(QObject):
+    finished = Signal(object, object, str)
+
+
+class _WorkbenchJob(QRunnable):
+    def __init__(
+        self, work: Callable[[Callable[[], bool]], object], stop: Event, signals: _JobSignals
+    ) -> None:
+        super().__init__()
+        self.work, self.stop, self.signals = work, stop, signals
+
+    def run(self) -> None:
+        try:
+            result = self.work(self.stop.is_set)
+        except Exception as exc:
+            if not self.stop.is_set():
+                self.signals.finished.emit(self.stop, None, str(exc))
+        else:
+            if not self.stop.is_set():
+                self.signals.finished.emit(self.stop, result, "")
+
+
+class WorkbenchJobs(QObject):
+    """Deliver only the current model or project operation to the GUI thread."""
+
+    failed = Signal(str)
+    busyChanged = Signal(bool)
+
+    def __init__(self, parent: QObject) -> None:
+        super().__init__(parent)
+        self._signals = _JobSignals()
+        self._signals.finished.connect(self._finish)
+        self._stop: Event | None = None
+        self._done: Callable[[object], None] | None = None
+
+    @property
+    def is_busy(self) -> bool:
+        return self._stop is not None
+
+    def start(
+        self, work: Callable[[Callable[[], bool]], _Result], done: Callable[[_Result], None]
+    ) -> None:
+        self.cancel()
+        self._stop = Event()
+        self._done = lambda result: done(cast(_Result, result))
+        self.busyChanged.emit(True)
+        QThreadPool.globalInstance().start(_WorkbenchJob(work, self._stop, self._signals))
+
+    def cancel(self) -> bool:
+        if self._stop is None:
+            return False
+        self._stop.set()
+        self._stop = self._done = None
+        self.busyChanged.emit(False)
+        return True
+
+    def _finish(self, stop: Event, result: object, error: str) -> None:
+        if stop is not self._stop:
+            return
+        done = self._done
+        self._stop = self._done = None
+        self.busyChanged.emit(False)
+        if error:
+            self.failed.emit(error)
+        elif done is not None:
+            done(result)
 
 
 class FileReadSignals(QObject):

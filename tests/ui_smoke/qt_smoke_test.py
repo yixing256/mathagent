@@ -116,6 +116,7 @@ def test_ai_button_persists_the_displayed_preview(qtbot, window, monkeypatch) ->
     transport = transport_returning(read_fixture("openai_stream.sse"))
     client = LLMClient(profile_with_model(), transport, FAKE_ENV)
     monkeypatch.setattr(ai_view, "build_client", lambda *args, **kwargs: client)
+    window._model_view._example.click()
     window._run_button.click()
     qtbot.waitUntil(lambda: window._results_view.selected_record is not None, timeout=20000)
     panel = window._ai_view

@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
+from uuid import uuid4
 
 from PySide6.QtCore import QSettings, QStandardPaths, QTimer
 from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut
@@ -28,7 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from mathagent.app.i18n import zh_CN as T
-from mathagent.app.services_bridge import SolveBridge
+from mathagent.app.services_bridge import SolveBridge, WorkbenchJobs
 from mathagent.app.viewmodels.workbench_vm import Mode, Theme, WorkbenchViewModel
 from mathagent.app.views.about_view import AboutView
 from mathagent.app.views.ai_view import AiView
@@ -36,14 +38,20 @@ from mathagent.app.views.import_view import ImportView
 from mathagent.app.views.mode_gate import ModeGate
 from mathagent.app.views.model_view import ModelView
 from mathagent.app.views.results_view import ResultsView
-from mathagent.core.lp_types import Problem as LinearProblem
-from mathagent.core.lp_types import Solution
-from mathagent.services.model_codec import decode_model
-from mathagent.services.project_store import ProjectExistsError, ProjectStore, ProjectStoreError
+from mathagent.services import modeling
+from mathagent.services.model_codec import AnySolution
+from mathagent.services.modeling import ModelProposal
+from mathagent.services.project_store import ProjectExistsError, ProjectStore
 from mathagent.services.resources import load_stylesheet, tokens_for
+from mathagent.services.solve_service import SolveRequest
 
 SETTINGS_ORG = "MathAgent"
 SETTINGS_APP = "Workbench"
+
+
+def _project_info(store: ProjectStore) -> tuple[ProjectStore, str, int]:
+    manifest = store.manifest
+    return store, manifest.name, len(manifest.run_ids)
 
 
 class MainWindow(QMainWindow):
@@ -62,6 +70,9 @@ class MainWindow(QMainWindow):
         self.resize(1280, 800)
         self._vm = WorkbenchViewModel(self)
         self._bridge = SolveBridge(self)
+        self._jobs = WorkbenchJobs(self)
+        self._proposal: ModelProposal | None = None
+        self._current_run_id = ""
         self._settings = settings if settings is not None else QSettings(SETTINGS_ORG, SETTINGS_APP)
         self._store = project
         self._task_projects: dict[str, ProjectStore] = {}
@@ -73,9 +84,10 @@ class MainWindow(QMainWindow):
 
         self._build()
         self._connect()
+        self._model_changed()
         self._apply_theme(self._vm.theme)
         if project is not None:
-            self._use_project(project)
+            self._use_project(*_project_info(project))
         QTimer.singleShot(0, self._restore_and_maybe_gate)
 
     # ------------------------------------------------------------------ 装配
@@ -127,7 +139,7 @@ class MainWindow(QMainWindow):
         brand_layout.addWidget(subtitle)
         layout.addWidget(brand)
 
-        self._chip_model = self._chip(f"{T.CHIP_MODEL} 2 变·1 束")
+        self._chip_model = self._chip(T.CHIP_MODEL)
         self._chip_status = self._chip(f"{T.CHIP_STATUS} {T.STATUS_IDLE}")
         self._chip_runs = self._chip(f"{T.CHIP_RUNS} 0")
         for chip in (self._chip_model, self._chip_status, self._chip_runs):
@@ -216,8 +228,11 @@ class MainWindow(QMainWindow):
         self._bridge.resultReady.connect(self._on_result)
         self._bridge.failed.connect(self._on_failed)
         self._bridge.settled.connect(self._on_settled)
-        self._import_view.modelReady.connect(self._model_view.set_imported_model)
         self._import_view.modelReady.connect(self._imported)
+        self._model_view.sentenceSubmitted.connect(self._build_sentence)
+        self._model_view.modelChanged.connect(self._model_changed)
+        self._jobs.busyChanged.connect(self._on_busy)
+        self._jobs.failed.connect(self._model_failed)
         self._results_view.runSelected.connect(self._selected)
         self._ai_view.stopped.connect(self._finish_close)
         shortcut = QShortcut(QKeySequence("Ctrl+Return"), self)
@@ -238,6 +253,7 @@ class MainWindow(QMainWindow):
     def _apply_theme(self, theme: Theme) -> None:
         self.setStyleSheet(load_stylesheet(theme))
         tokens = tokens_for(theme)
+        self._results_view._fit_chart.set_theme(theme)
         self._results_view.chart.set_theme_colors(
             tokens["brand"],
             tokens["violet"],
@@ -269,59 +285,129 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ 运行
     def _run(self) -> None:
-        if self._bridge.is_busy:
+        if self._bridge.is_busy or self._jobs.is_busy:
             return
         request, error = self._model_view.to_request()
         if request is None:
             self._results_view.show_error(error)
             self.statusBar().showMessage(error, 5000)
             return
+        proposal = self._proposal
+        if proposal is None or proposal.request != request or not self._model_view.revision_id:
+            proposal = ModelProposal(
+                request=request,
+                snapshot={
+                    "revision_id": f"rev-{uuid4().hex}",
+                    "parent_revision_id": self._model_view.revision_id or None,
+                    "source": "form",
+                },
+            )
+        self._solve_proposal(proposal)
+
+    def _build_sentence(self, sentence: str) -> None:
+        if self._jobs.is_busy or self._bridge.is_busy:
+            return
+        self._model_view.set_modeling_message(T.MODELING_BUSY)
+        self._vm.set_status("running", T.MODELING_BUSY)
+        self._update_chips()
+        self._jobs.start(
+            lambda stop: modeling.propose_model(sentence, should_stop=stop),
+            self._accept_proposal,
+        )
+
+    def _accept_proposal(self, proposal: ModelProposal) -> None:
+        parent = self._model_view.revision_id
+        if parent:
+            proposal = ModelProposal(
+                proposal.request, {**proposal.snapshot, "parent_revision_id": parent}
+            )
+        self._model_view.set_model_request(proposal.request, str(proposal.snapshot["revision_id"]))
+        self._solve_proposal(proposal)
+
+    def _open_default(self, resume: Callable[[], None]) -> None:
+        root = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
+        directory = Path(root) / "projects" / T.PROJECT_DEFAULT
+
+        def open_default(_stop: Callable[[], bool]) -> tuple[ProjectStore, str, int]:
+            try:
+                store = ProjectStore.create(directory, T.PROJECT_DEFAULT)
+            except ProjectExistsError:
+                store = ProjectStore.open(directory)
+            return _project_info(store)
+
+        def opened(info: tuple[ProjectStore, str, int]) -> None:
+            self._use_project(*info, clear_editor=False)
+            resume()
+
+        self._jobs.start(open_default, opened)
+
+    def _solve_proposal(self, proposal: ModelProposal) -> None:
+        if self._store is None:
+            self._open_default(lambda: self._solve_proposal(proposal))
+            return
         try:
-            if self._store is None:
-                root = Path(
-                    QStandardPaths.writableLocation(
-                        QStandardPaths.StandardLocation.AppLocalDataLocation
-                    )
-                )
-                directory = root / "projects" / T.PROJECT_DEFAULT
-                try:
-                    store = ProjectStore.create(directory, T.PROJECT_DEFAULT)
-                except ProjectExistsError:
-                    store = ProjectStore.open(directory)
-                self._use_project(store)
-            assert self._store is not None
-            self._active_task = self._bridge.submit(request, store=self._store)
+            self._current_run_id = f"run-{uuid4().hex}"
+            self._active_task = self._bridge.submit(
+                proposal.request,
+                store=self._store,
+                run_id=self._current_run_id,
+                input_snapshot=proposal.snapshot,
+            )
             self._task_projects[self._active_task] = self._store
+            self._proposal = proposal
+            self._model_view.set_revision_id(str(proposal.snapshot["revision_id"]))
         except (OSError, ValueError, RuntimeError) as exc:
             self._on_failed("", str(exc))
             return
         self._results_view.show_busy()
+        self._model_view.set_modeling_message(T.RUN_BUSY)
         self._vm.set_status("running", T.STATUS_RUNNING)
         self._update_chips()
 
     def _cancel(self) -> None:
-        if not self._bridge.cancel():
+        if not self._jobs.cancel() and not self._bridge.cancel():
             return
+        self._model_view.set_modeling_message(T.MODELING_CANCELED)
         self._vm.set_status("cancel", T.STATUS_CANCEL)
         self._update_chips()
         self._status_message(T.STATUS_CANCEL)
 
     def _on_busy(self, busy: bool) -> None:
-        self._run_button.setEnabled(not busy)
+        busy = self._jobs.is_busy or self._bridge.is_busy
+        self._model_view.set_modeling_busy(busy)
+        self._run_button.setEnabled(not busy and self._model_view.model_shape[0] > 0)
+        self._run_button.setVisible(self._model_view.model_shape[0] > 0)
         self._cancel_button.setEnabled(busy)
+        self._cancel_button.setVisible(busy)
+        self._import_view.setEnabled(not busy)
+        self._project_menu.setEnabled(not busy)
 
-    def _on_result(self, task_id: str, solution: Solution) -> None:
-        self._results_view.set_solution(task_id, solution)
-        self._switch_pane("run")
-        self._vm.set_status("done", T.RUN_OK)
+    def _on_result(self, task_id: str, solution: AnySolution) -> None:
+        if self._task_projects.get(task_id) is not self._store:
+            return
+        self._results_view.set_solution(self._current_run_id, solution)
+        if self._vm.pane == "model":
+            self._switch_pane("run")
+        message = (
+            T.RUN_OK
+            if solution.solve_status in {"optimal", "local_converged", "fitted"}
+            else str(solution.solve_status)
+        )
+        self._model_view.set_modeling_message(message)
+        self._vm.set_status("done", message)
         self._update_chips()
-        self._status_message(f"{T.RUN_OK} · {task_id}")
+        self._status_message(f"{message} · {self._current_run_id}")
+
+    def _model_failed(self, message: str) -> None:
+        self._model_view.set_modeling_message(message)
+        self._vm.set_status("error", T.STATUS_ERROR)
+        self._update_chips()
+        if self._vm.pane != "model":
+            self._status_message(message)
 
     def _on_failed(self, task_id: str, message: str) -> None:
         self._results_view.show_error(message)
-        self._vm.set_status("error", message)
-        self._update_chips()
-        self._status_message(message)
+        self._model_failed(message)
 
     def _update_chips(self) -> None:
         self._chip_status.setText(f"{T.CHIP_STATUS} {self._vm.message or T.STATUS_IDLE}")
@@ -336,10 +422,7 @@ class MainWindow(QMainWindow):
     def _restore_and_maybe_gate(self) -> None:
         last_project = str(self._settings.value("project/path", ""))
         if self._store is None and last_project:
-            try:
-                self._use_project(ProjectStore.open(last_project))
-            except (OSError, ProjectStoreError, ValueError):
-                self._status_message(T.PROJECT_MISSING)
+            self._load_project(last_project, create=False)
         saved_theme = str(self._settings.value("theme", "light"))
         saved_mode = str(self._settings.value("mode", "pro"))
         if saved_theme == "dark":
@@ -357,12 +440,19 @@ class MainWindow(QMainWindow):
             if gate.remember:
                 self._settings.setValue("gate/skip", True)
 
+    def _model_changed(self) -> None:
+        n, m = self._model_view.model_shape
+        self._chip_model.setText(f"{T.CHIP_MODEL} {n} 变·{m} 束")
+        self._on_busy(False)
+
     def _imported(self, model: object) -> None:
-        request, _ = self._model_view.to_request()
-        if request is not None:
-            self._chip_model.setText(
-                f"{T.CHIP_MODEL} {len(request.variables)} 变·{len(request.constraints)} 束"
-            )
+        if self._bridge.is_busy or self._jobs.is_busy:
+            return
+        self._jobs.start(lambda _: modeling.restore_request(model), self._display_request)
+
+    def _display_request(self, request: SolveRequest) -> None:
+        self._proposal = None
+        self._model_view.set_model_request(request)
         self._switch_pane("model")
 
     def _choose_project(self, *, create: bool) -> None:
@@ -371,21 +461,37 @@ class MainWindow(QMainWindow):
         path = QFileDialog.getExistingDirectory(self, T.PROJECT_NEW if create else T.PROJECT_OPEN)
         if not path:
             return
-        try:
+        self._load_project(path, create=create)
+
+    _empty_project_pane = "model"
+
+    def _load_project(self, path: str, *, create: bool) -> None:
+        def load(_stop: Callable[[], bool]) -> tuple[ProjectStore, str, int]:
             store = (
                 ProjectStore.create(path, Path(path).name) if create else ProjectStore.open(path)
             )
-            self._use_project(store)
-            self._switch_pane("run" if store.run_ids else "model")
-        except (OSError, ValueError, ProjectStoreError) as error:
-            self._status_message(str(error))
+            return _project_info(store)
 
-    def _use_project(self, store: ProjectStore) -> None:
+        def opened(info: tuple[ProjectStore, str, int]) -> None:
+            self._use_project(*info)
+            self._switch_pane("run" if self._run_count else self._empty_project_pane)
+
+        self._model_view.set_modeling_message(T.PROJECT_LOADING)
+        self._jobs.start(load, opened)
+
+    def _use_project(
+        self, store: ProjectStore, name: str, run_count: int, *, clear_editor: bool = True
+    ) -> None:
+        if clear_editor:
+            self._proposal = None
+            self._model_view.clear_model()
+            self._model_changed()
+            self._vm.set_status("idle")
         self._store = store
         self._active_task = ""
-        self._run_count = len(store.run_ids)
+        self._run_count = run_count
         self._settings.setValue("project/path", str(store.directory))
-        self._project_menu.setTitle(f"{T.PROJECT_MENU} · {store.manifest.name}")
+        self._project_menu.setTitle(f"{T.PROJECT_MENU} · {name}")
         self._ai_view.select_run(store, None)
         self._results_view.set_project(store)
         self._update_chips()
@@ -400,24 +506,33 @@ class MainWindow(QMainWindow):
         record = self._results_view.selected_record
         if record is None:
             return
-        problem = decode_model(record.problem)
-        if isinstance(problem, LinearProblem) and self._model_view.set_saved_model(problem):
-            self._imported(problem)
-        else:
-            self._status_message(T.PROJECT_UNSUPPORTED)
+        self._switch_pane("model")
+        self._model_view.set_modeling_message(T.RESTORE_BUSY)
+        snapshot = dict(record.input_snapshot or {})
+        if not isinstance(snapshot.get("revision_id"), str) or not snapshot["revision_id"]:
+            snapshot["revision_id"] = record.run_id
+        snapshot.setdefault("source", "history")
+
+        def restored(request: SolveRequest) -> None:
+            self._proposal = ModelProposal(request=request, snapshot=snapshot)
+            self._model_view.set_model_request(
+                request, str(snapshot.get("revision_id", record.run_id))
+            )
+
+        self._jobs.start(lambda _: modeling.restore_request(record.problem), restored)
 
     def _on_settled(self, task_id: str, run_id: str, state: str, error: str) -> None:
         store = self._task_projects.pop(task_id, None)
-        if store is None or store is not self._store:
+        if store is None or store is not self._store or not run_id:
             return
-        run_ids = store.run_ids
-        self._run_count = len(run_ids)
+        self._run_count += 1
         self._update_chips()
-        if task_id == self._active_task and run_id in run_ids:
+        if task_id == self._active_task:
             self._results_view.set_project(store, run_id)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._closing = True
+        self._jobs.cancel()
         if self._ai_view.stop():
             event.ignore()
             return

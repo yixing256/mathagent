@@ -44,6 +44,7 @@ STATUS_TEXT = {
     "error": "求解出错",
     "local_converged": "局部一阶收敛",
     "fitted": "已完成拟合",
+    "simulated": "已完成仿真",
     "canceled": "计算已取消，没有求解结果",
     "failed": "后台计算失败，没有求解结果",
     "timed_out": "计算超时终止，没有求解结果",

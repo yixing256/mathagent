@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, overload
 from mathagent.core.contracts import Problem as NamedProblem
 
 if TYPE_CHECKING:
+    from mathagent.core.dynamic_types import DynamicModel, TimeResponse
     from mathagent.core.fit_types import CurveFitProblem, FitSolution
     from mathagent.core.lp_types import Problem, Solution, SolveOptions
     from mathagent.core.mip_types import MixedIntegerProblem, MixedIntegerSolution
@@ -31,11 +32,28 @@ def solve(problem: NonlinearProblem, options: SolveOptions | None = None) -> Non
 def solve(problem: CurveFitProblem, options: SolveOptions | None = None) -> FitSolution: ...
 
 
+@overload
+def solve(problem: DynamicModel, options: SolveOptions | None = None) -> TimeResponse: ...
+
+
 def solve(
-    problem: Problem | NamedProblem | MixedIntegerProblem | NonlinearProblem | CurveFitProblem,
+    problem: Problem
+    | NamedProblem
+    | MixedIntegerProblem
+    | NonlinearProblem
+    | CurveFitProblem
+    | DynamicModel,
     options: SolveOptions | None = None,
-) -> Solution | MixedIntegerSolution | NonlinearSolution | FitSolution:
+) -> Solution | MixedIntegerSolution | NonlinearSolution | FitSolution | TimeResponse:
+    from mathagent.core.dynamic_types import DynamicModel
     from mathagent.core.mip_types import MixedIntegerProblem
+
+    if isinstance(problem, DynamicModel):
+        from .time_domain import simulate
+
+        if options is not None:
+            raise ValueError("动态仿真的采样周期和步数由动态模型定义")
+        return simulate(problem)
 
     if isinstance(problem, MixedIntegerProblem):
         from .mip import solve_mip

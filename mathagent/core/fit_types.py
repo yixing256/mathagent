@@ -7,6 +7,14 @@ from .lp_types import FloatArray, Issue, Metrics, Variable
 
 
 @dataclass(frozen=True, slots=True)
+class FitPlot:
+    samples: tuple[tuple[float, float], ...]
+    curve: tuple[tuple[float, float], ...]
+    x_ticks: tuple[str, ...]
+    y_ticks: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class CurveFitProblem:
     x: ArrayLike
     y: ArrayLike

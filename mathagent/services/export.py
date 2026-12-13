@@ -8,12 +8,13 @@ from pathlib import Path
 from typing import Final, Literal
 
 from mathagent.core.contracts import JsonObject, RunRecord
+from mathagent.core.dynamic_types import TimeResponse
 from mathagent.core.fit_types import FitSolution
 from mathagent.core.lp_types import Diagnostic, Issue, Metrics, Solution
 from mathagent.core.mip_types import MixedIntegerSolution
 from mathagent.core.nonlinear_types import NonlinearSolution
 from mathagent.services._jsonio import atomic_write_json, atomic_write_text, dumps
-from mathagent.services.model_codec import decode_solution
+from mathagent.services.model_codec import AnySolution, decode_solution
 from mathagent.services.project_store import (
     MANIFEST_FILENAME,
     PROJECT_LOCK_FILENAME,
@@ -312,17 +313,18 @@ def _fit_rows(
     return rows
 
 
-def _csv_rows(record: RunRecord) -> list[tuple[str, str, str, str, str]]:
+def _csv_rows(
+    record: RunRecord, solution: AnySolution | None
+) -> list[tuple[str, str, str, str, str]]:
     rows: list[tuple[str, str, str, str, str]] = [
         ("run", "run_id", record.run_id, "", ""),
         ("run", "task_id", record.task_id, "", ""),
         ("run", "status", record.status, "", ""),
         ("run", "created_at", record.created_at, "", ""),
     ]
-    if record.solution is None:
+    if solution is None:
         rows.append(("run", "error", record.error or "", "", ""))
         return rows
-    solution = decode_solution(record.solution)
     if isinstance(solution, MixedIntegerSolution):
         rows.extend(_mip_rows(record, solution))
     elif isinstance(solution, NonlinearSolution):
@@ -370,9 +372,17 @@ def export_run_csv(
     target = export_target(store, destination)
     buffer = io.StringIO(newline="")
     writer = csv.writer(buffer, lineterminator="\n")
-    writer.writerow(CSV_HEADERS)
-    for row in _csv_rows(record):
-        writer.writerow(row)
+    solution = decode_solution(record.solution) if record.solution is not None else None
+    if isinstance(solution, TimeResponse):
+        revision_id = (record.input_snapshot or {}).get("revision_id", "")
+        writer.writerow(("run_id", "revision_id", "time_s", "target", "output", "control"))
+        for tick, output, control in zip(
+            solution.time, solution.output, solution.control, strict=True
+        ):
+            writer.writerow((run_id, revision_id, tick, solution.target, output, control))
+    else:
+        writer.writerow(CSV_HEADERS)
+        writer.writerows(_csv_rows(record, solution))
     atomic_write_text(target, buffer.getvalue(), encoding="utf-8-sig")
     return target
 

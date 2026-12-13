@@ -3,6 +3,23 @@
 本文件记录「对着真服务测出来的」能力结论，是 `mathagent/ai/profiles.py` 里矩阵的依据。
 断言「支持」的维度必须有真机用例；没测过的一律写「未测」，不允许凭文档猜。
 
+## 2026-12-13 · 工作台档案与离线协议契约
+
+| 档案 | 协议 | 模型候选 | system_field | max_tokens | stop | stream | cancel | tools | json_mode | vision | thinking | usage |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| deepseek | OpenAI | deepseek-flash / deepseek-v4-pro | 消息 | 支持 | stop | SSE | 客户端 | 未测 | 未测 | 未测 | 未测 | 未测 |
+| qwen | OpenAI | qwen-plus / qwen-flash / qwen3.7-plus / qwen4-max | 消息 | 支持 | stop | SSE | 客户端 | 未测 | 未测 | 未测 | 未测 | 未测 |
+| deepseek-anthropic | Anthropic | deepseek-flash / deepseek-v4-pro | 独立 | 支持 | stop_sequences | SSE | 客户端 | 未测 | 不支持 | 未测 | 未测 | 未测 |
+| qwen-anthropic | Anthropic | qwen-plus / qwen-flash / qwen3.7-plus / qwen4-max | 独立 | 支持 | stop_sequences | SSE | 客户端 | 未测 | 不支持 | 未测 | 未测 | 未测 |
+| 自建供应商 | OpenAI | 用户填写 | 消息 | 支持 | stop | SSE | 客户端 | 未测 | 未测 | 未测 | 未测 | 未测 |
+| 自建供应商 | Anthropic | 用户填写 | 独立 | 支持 | stop_sequences | SSE | 客户端 | 未测 | 不支持 | 未测 | 未测 | 未测 |
+
+上表列出协议默认值，新增候选模型均待真实服务联调。工作台向用户指定的 HTTPS 地址发出文本请求，使用提示词约定 JSON 外层和 TOML 模型文档，依次校验两层结构和公式。新建的供应商各有独立 ID，密钥按 ID、协议与服务地址隔离，环境变量优先。已保存的旧版兼容档案继续使用原有 ID 和能力矩阵。
+
+顶栏按模型 ID 和供应商切换，模型搭建、动态仿真、线性表格和结果解读使用同一选择。首次选择未配置的模型会打开内嵌管理页并填入所选模型。协议在管理页内设置。离线回放覆盖选取 `qwen-flash`、发出请求、补充缺失条件以及本机求解。切换模型清除待补充问题，附带当前文档需要用户勾选。
+
+内置供应商按协议预填服务地址与模型，用户可编辑或恢复预设。通义千问使用中国内地北京地域的公共入口，有业务空间专属网关时可直接替换。开发版从 `%LOCALAPPDATA%\MathAgent\official\provider-presets.json` 读取公开地址表，键名为表中的四个内置档案名。打包时校验文件摘要，随 EXE 分发公开地址表。地址表缺失时可手填。用户点击「测试连接」或启用后主动发起建模和解读，才会向所选服务发送请求。
+
 ## 2026-12-01 · deepseek-flash（OpenAI 兼容协议）
 
 地址 `https://api.deepseek.com`，模型 `deepseek-flash`，用 `tools/run_live.py` 与
@@ -19,7 +36,7 @@
 | `system_field` | 支持 | 作为首条 `role=system` 消息下发 |
 | `cancel` | 支持（本地） | 断开连接即停止；协议侧无特殊要求 |
 | `vision` | 支持 | 96×48 三色块 PNG 走 `image_url` data URL，答「红色、绿色、蓝色」，5 tokens |
-| `thinking` | 支持（私有字段） | 接受 `thinking: {"type": "disabled"/"enabled"}`；不是标准 OpenAI 字段，别家不认会自动退回 |
+| `thinking` | 支持（私有字段） | 接受 `thinking: {"type": "disabled"/"enabled"}`。该结论适用于实测模型。 |
 
 首字延迟 1687 ms，整段 2141 ms（86 输入 / 384 总计 token）。中文回答正常。
 
@@ -40,7 +57,7 @@
 
 ## 省 token：默认关掉思考（2026-12-01 起）
 
-`LLMClient` 默认发送 `thinking: {"type": "disabled"}`（仅 OpenAI 兼容协议）。
+`LLMClient` 对矩阵中已声明支持开关的 OpenAI 兼容模型默认发送 `thinking: {"type": "disabled"}`。
 实测同一问题：
 
 | 跑法 | 输入 | 输出 | 首字节 | 总耗时 |
@@ -54,19 +71,24 @@
 
 | 值 | 行为 |
 | --- | --- |
-| 不设 / `auto` | 带上「关思考」字段；服务回 400 说参数不认识就自动去掉重发，之后一直不带 |
+| 不设 / `auto` | 对当前请求的模型查询能力矩阵。已验证支持时发送「关思考」，其他模型按协议默认请求。 |
 | `never` | 从不带该字段（对不认识的第三方服务最保险） |
-| `on` | 显式要求思考（需要推理质量时用） |
+| `on` | 显式要求启用思考。能力未知或不支持时在本地报告原因。 |
 
-如果某家服务连 400 都不回、直接忽略未知字段，也没关系：字段被忽略等价于「带没带都一样」。
-Anthropic 兼容协议永远不追加这个字段。
+服务返回无效请求时，客户端向调用方报告错误，本次发送结束。Anthropic 兼容协议使用自己的请求字段。
+
+## 自然语言建模使用的能力
+
+模型编辑器的 AI 侧栏使用文本生成模型文档或询问缺失条件。服务层先解析文档并校验字段，再交给本机求解器计算。勾选「附带当前文档」后，本次请求会包含编辑区的模型和数据。
+
+旧版线性建模动作接口要求模型的 `tools` 已验证。OpenAI 兼容的 `deepseek-flash` 档案可提交线性建模动作、索取缺失参数或说明超出范围。工具能力未知的请求在发送前被拒绝。
 
 ## 复现方式
 
 ```powershell
 # 一次性把地址与密钥放进进程环境（不要写进仓库）
-$env:MATHAGENT_LLM_BASE_URL_OPENAI_COMPATIBLE='https://api.deepseek.com'
-$env:MATHAGENT_LLM_API_KEY_OPENAI_COMPATIBLE='sk-...'
+$env:MATHAGENT_LLM_BASE_URL_OPENAI_COMPATIBLE = Read-Host 'HTTPS 服务地址'
+$env:MATHAGENT_LLM_API_KEY_OPENAI_COMPATIBLE = (Get-Credential -UserName 'API' -Message '请在密码栏输入密钥').GetNetworkCredential().Password
 $env:MATHAGENT_LLM_MODEL_OPENAI_COMPATIBLE='deepseek-flash'
 
 .\.venv\Scripts\python tools/run_live.py --protocol openai          # 端到端一次
