@@ -402,6 +402,11 @@ class ProjectStore:
             input_snapshot=input_snapshot,
             error=error,
         )
+        expose = task_state is TaskState.SUCCEEDED if make_current is None else make_current
+        return self._publish(record, expose)
+
+    def _publish(self, record: RunRecord, expose: bool) -> RunRecord:
+        chosen_run_id = record.run_id
         with _project_lock(self._directory, write=True):
             manifest = self._read_current_manifest()
             if chosen_run_id in manifest.run_ids:
@@ -416,7 +421,6 @@ class ProjectStore:
             except FileExistsError as caught:
                 raise RunExistsError(f"运行已存在: {chosen_run_id}") from caught
 
-            expose = task_state is TaskState.SUCCEEDED if make_current is None else make_current
             updated = manifest.with_run(chosen_run_id, make_current=expose)
             try:
                 self._write_manifest(updated)
