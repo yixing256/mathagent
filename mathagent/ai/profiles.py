@@ -178,6 +178,15 @@ def _prefix_hit(wanted: str, prefix: str) -> bool:
 def capabilities_for(profile: ProviderProfile, model: str) -> Capabilities:
     """按最长前缀匹配模型实测表；没命中就退回协议默认（保守）。"""
     wanted = (model or "").strip().lower()
+    # Only the measured switch, not tools/usage, carries over to this preset.
+    if profile.name == "deepseek" and profile.protocol == "openai" and wanted == "deepseek-flash":
+        return Capabilities(
+            {
+                **profile.capabilities,
+                "thinking": MODEL_CAPABILITIES[("openai", wanted)].of("thinking"),
+            },
+            profile.name,
+        )
     best_prefix = ""
     best: Capabilities | None = None
     for prefix, caps in profile.model_capabilities.items():

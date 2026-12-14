@@ -10,8 +10,10 @@ from PySide6.QtCore import (
     QEasingCurve,
     QEvent,
     QItemSelectionModel,
+    QPoint,
     QPointF,
     QPropertyAnimation,
+    QRect,
     QRectF,
     QSize,
     Qt,
@@ -52,6 +54,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mathagent.app.i18n import workspace as W
 from mathagent.app.i18n import zh_CN as T
 from mathagent.app.main_window import MainWindow, _project_info
 from mathagent.app.viewmodels.workbench_vm import Mode, Theme
@@ -60,6 +63,7 @@ from mathagent.app.views.ai_view import AiView
 from mathagent.app.views.dynamics_view import DynamicsView
 from mathagent.app.views.import_view import ImportView
 from mathagent.app.views.model_view import ModelView
+from mathagent.app.views.orbit import Orbit, SkyBand
 from mathagent.app.views.provider_view import ModelPicker, ProviderPanel, saved_connection
 from mathagent.app.views.results_view import ResultsView
 from mathagent.app.views.studio import Studio
@@ -420,6 +424,28 @@ class WorkspaceModel(ModelView):
         self._sheet_layout.addWidget(self._draft_plot, 2)
         root.insertWidget(root.count() - 1, self._model_sheet)
         self._model_sheet.hide()
+        self.starts = QFrame()
+        self.starts.setObjectName("workspacePaper")
+        start = QVBoxLayout(self.starts)
+        start.setContentsMargins(20, 18, 20, 18)
+        start.setSpacing(10)
+        start.addWidget(_label(W.TABLE_START, "panelHeading"))
+        start.addWidget(_label(W.TABLE_HINT, "sheetHint"))
+        choices = QHBoxLayout()
+        self.production = QPushButton(W.PRODUCTION)
+        self.pump = QPushButton(W.PUMP)
+        self.from_csv = QPushButton(W.CSV)
+        for option, (formula, hint) in zip(
+            (self.production, self.pump, self.from_csv), W.START_OPTIONS, strict=True
+        ):
+            option.setObjectName("entryAction")
+            column = QVBoxLayout()
+            column.addWidget(_label(formula, "shortcutKey"))
+            column.addWidget(_label(hint, "sheetHint"))
+            column.addWidget(option)
+            choices.addLayout(column, 1)
+        start.addLayout(choices)
+        root.insertWidget(root.count() - 1, self.starts)
         self._preview = self._build_preview()
         self._preview.hide()
         root.insertWidget(root.count() - 1, self._preview)
@@ -554,6 +580,7 @@ class WorkspaceModel(ModelView):
             self._fold.hide()
             self._prompt.show()
             self._preview.hide()
+            self.starts.show()
             self._model_sheet.hide()
             self._power_limit.setValue(20)
             self._fit_sheet()
@@ -564,6 +591,7 @@ class WorkspaceModel(ModelView):
         self._fold.show()
         self._prompt.hide()
         self._preview.hide()
+        self.starts.hide()
         self._model_sheet.show()
         self._fit_sheet()
         for table in (self._var_table, self._con_table):
@@ -643,6 +671,14 @@ class WorkspaceWindow(MainWindow):
             views_menu.addAction(action)
         views_menu.addSeparator()
         views_menu.addAction("切换明暗主题", self._toggle_theme)
+        self._motion = views_menu.addAction("莫比乌斯环动画")
+        self._motion.setCheckable(True)
+        self._motion.setChecked(bool(self._settings.value("view/orbit", True, type=bool)))
+        self._quiet_charts = views_menu.addAction("读图时暂停小环")
+        self._quiet_charts.setCheckable(True)
+        self._quiet_charts.setChecked(
+            bool(self._settings.value("view/quietCharts", False, type=bool))
+        )
 
         body = QWidget()
         body.setObjectName("bodySurface")
@@ -720,10 +756,12 @@ class WorkspaceWindow(MainWindow):
         column.setContentsMargins(7, 10, 7, 10)
         column.setSpacing(5)
         self._group = QButtonGroup(rail)
-        for key, name in _PANES.items():
+        for index, (key, name) in enumerate(_PANES.items(), 1):
             if key == "providers":
                 column.addStretch()
             btn = ToolButton(name)
+            btn.setShortcut(QKeySequence(f"Alt+{index}"))
+            btn.setToolTip(f"{name}    Alt+{index}")
             btn.clicked.connect(lambda _checked=False, k=key: self._switch_pane(k))
             self._group.addButton(btn)
             self._tabs[key] = btn
@@ -736,13 +774,22 @@ class WorkspaceWindow(MainWindow):
         row = QHBoxLayout(header)
         row.setContentsMargins(16, 8, 14, 8)
         row.setSpacing(5)
-        self._mark = QLabel()
-        row.addWidget(self._mark)
+        self._dock = QWidget()
+        self._dock.setFixedSize(44, 32)
+        row.addWidget(self._dock)
+        self._mark = Orbit(compact=True)
+        self._mark.setParent(self._dock)
+        self._mark.setGeometry(self._dock.rect())
+        self._shrink = QPropertyAnimation(self._mark, b"geometry", self)
+        self._shrink.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._shrink.setDuration(360)
+        self._shrink.finished.connect(self._finish_shrink)
         row.addWidget(_label("MathAgent", "railBrand"))
         row.addSpacing(12)
-        self._pane_title = _label("", "sheetMeta")
+        self._pane_title = _label("", "workspaceTitle")
         row.addWidget(self._pane_title)
-        row.addStretch()
+        self._sky = SkyBand()
+        row.addWidget(self._sky, 1)
         self._picker = ModelPicker(self._settings, self)
         self._model_button = QPushButton()
         self._model_button.setAccessibleName("切换 AI 模型")
@@ -828,11 +875,14 @@ class WorkspaceWindow(MainWindow):
 
     def _show_pump(self) -> None:
         self._switch_pane("model")
-        cast(WorkspaceModel, self._model_view)._preview.show()
+        panel = cast(WorkspaceModel, self._model_view)
+        panel.starts.hide()
+        panel._preview.show()
+        panel._power_limit.setFocus()
 
     def _show_thermal(self) -> None:
         self._switch_pane("dynamics")
-        self._dynamics.demo_panel.show()
+        self._dynamics.show_demo()
 
     def _configure(self) -> None:
         self._switch_pane("providers")
@@ -896,6 +946,7 @@ class WorkspaceWindow(MainWindow):
             self._cancel_button.show()
             self._cancel_button.setEnabled(True)
             self._run_button.setEnabled(False)
+        cast(WorkspaceModel, self._model_view).starts.setEnabled(not busy)
         self._studio.set_busy(busy)
         self._dynamics.set_busy(busy)
         self._model_button.setEnabled(not busy and self._vm.pane != "providers")
@@ -905,7 +956,9 @@ class WorkspaceWindow(MainWindow):
         self._run_button.setVisible(
             self._vm.pane == "model" and self._model_view.model_shape[0] > 0
         )
-        self._restore_button.setVisible(self._vm.pane == "run")
+        self._restore_button.setVisible(
+            self._vm.pane == "run" and self._results_view.selected_record is not None
+        )
         self._restore_button.setEnabled(
             not self._model_view._busy and self._results_view.selected_record is not None
         )
@@ -927,6 +980,20 @@ class WorkspaceWindow(MainWindow):
 
     def _connect(self) -> None:
         # Use the same asynchronous submission and persistence paths in both layouts.
+        panel = cast(WorkspaceModel, self._model_view)
+        panel.production.clicked.connect(self._production_example.trigger)
+        panel.pump.clicked.connect(self._pump_action.trigger)
+        panel.from_csv.clicked.connect(lambda: self._switch_pane("import"))
+        self._results_view.enable_navigation()
+        self._ai_view.history.show()
+        self._ai_view._send.setToolTip("发送当前消息    Ctrl+Enter")
+        self._results_view.explainRequested.connect(lambda: self._switch_pane("ai"))
+        self._results_view.buildRequested.connect(lambda: self._switch_pane("studio"))
+        self._ai_view.historyRequested.connect(lambda: self._switch_pane("run"))
+        self._motion.toggled.connect(self._set_motion)
+        self._quiet_charts.toggled.connect(self._set_quiet_charts)
+        self._set_motion(self._motion.isChecked())
+        self._studio.pages.currentChanged.connect(self._sync_orbit)
         self._theme_button.clicked.connect(self._toggle_theme)
         self._studio.submit.connect(self._submit_script)
         self._studio.builder.simulate.connect(self._debug_model)
@@ -942,6 +1009,7 @@ class WorkspaceWindow(MainWindow):
         )
         self._run_button.clicked.connect(self._run)
         self._cancel_button.clicked.connect(self._cancel)
+        self._studio.cancelAssistant.connect(self._cancel)
         self._vm.themeChanged.connect(self._on_theme_changed)
         self._vm.modeChanged.connect(self._on_mode_changed)
         self._bridge.busyChanged.connect(self._on_busy)
@@ -960,16 +1028,22 @@ class WorkspaceWindow(MainWindow):
         self._results_view.runSelected.connect(self._selected)
         self._ai_view.stopped.connect(self._finish_close)
         run = QAction("运行当前模型", self)
-        run.setShortcut(QKeySequence("Ctrl+Return"))
+        run.setShortcuts([QKeySequence("Ctrl+Return"), QKeySequence("Ctrl+Enter")])
         run.triggered.connect(self._run_current)
         self.addAction(run)
 
     def _run_current(self) -> None:
         if self._vm.pane == "studio":
-            if self._studio.prompt.hasFocus():
+            if self._studio.control_form.isVisible():
+                self._studio.control_form.apply.click()
+            elif self._studio.sample_form.isVisible():
+                self._studio.sample_form.apply.click()
+            elif self._studio.prompt.hasFocus():
                 self._studio.send.click()
             else:
                 self._studio.execute.click()
+        elif self._vm.pane == "ai":
+            self._ai_view._send.click()
         elif self._vm.pane == "dynamics":
             if self._dynamics.prompt.hasFocus():
                 self._dynamics.propose.click()
@@ -1243,10 +1317,58 @@ class WorkspaceWindow(MainWindow):
 
     def _selected(self, run_id: str) -> None:
         super()._selected(run_id)
+        self._restore_button.setVisible(self._vm.pane == "run" and bool(run_id))
         self._restore_button.setEnabled(
             bool(run_id) and not self._jobs.is_busy and not self._bridge.is_busy
         )
         self._refresh_inspector()
+
+    def _set_motion(self, enabled: bool) -> None:
+        self._settings.setValue("view/orbit", enabled)
+        if not enabled:
+            self._finish_shrink()
+        self._refresh_motion()
+        self._studio.blank.art.animate(enabled)
+
+    def _set_quiet_charts(self, enabled: bool) -> None:
+        self._settings.setValue("view/quietCharts", enabled)
+        self._refresh_motion()
+
+    def _refresh_motion(self) -> None:
+        pause = self._quiet_charts.isChecked() and self._vm.pane in ("run", "dynamics", "model")
+        self._mark.animate(self._motion.isChecked() and not pause)
+
+    def _sync_orbit(self) -> None:
+        home = (
+            self._vm.pane == "studio" and self._studio.pages.currentWidget() is self._studio.blank
+        )
+        if home:
+            self._finish_shrink()
+            self._dock.hide()
+        elif self._dock.isHidden():
+            self._dock.show()
+            if (
+                self.isVisible()
+                and self._motion.isChecked()
+                and self.style().styleHint(QStyle.StyleHint.SH_Widget_Animate)
+            ):
+                art = self._studio.blank.art
+                origin = QRect(art.mapTo(self, QPoint()), art.size())
+                destination = QRect(self._dock.mapTo(self, QPoint()), self._dock.size())
+                self._mark.setParent(self)
+                self._mark.setGeometry(origin)
+                self._mark.show()
+                self._mark.raise_()
+                self._shrink.setStartValue(origin)
+                self._shrink.setEndValue(destination)
+                self._shrink.start()
+
+    def _finish_shrink(self) -> None:
+        self._shrink.stop()
+        if self._mark.parentWidget() is not self._dock:
+            self._mark.setParent(self._dock)
+            self._mark.setGeometry(self._dock.rect())
+            self._mark.show()
 
     def _switch_pane(self, name: str, requested: Connection | None = None) -> None:
         if self._vm.pane != name:
@@ -1257,6 +1379,10 @@ class WorkspaceWindow(MainWindow):
                 self._providers.refresh(requested)
         super()._switch_pane(name)
         self._pane_title.setText(_PANES[name])
+        self._sky.index = self._pane_index[name]
+        self._sky.update()
+        self._refresh_motion()
+        self._sync_orbit()
         self._chip_model.clear()
         if name == "model":
             n, m = self._model_view.model_shape
@@ -1308,7 +1434,15 @@ class WorkspaceWindow(MainWindow):
         self._studio.set_theme(theme)
         self._dynamics.set_theme(theme)
         self._results_view._response_chart.set_theme(theme)
-        self._mark.setPixmap(_rail_icon("\ue9d2", palette["ws_accent"]).pixmap(28, 28))
+        self._results_view.chart.set_theme_colors(
+            palette["ws_accent"],
+            palette["ws_trace"],
+            palette["ws_ink"],
+            palette["ws_muted"],
+            palette["ws_line"],
+        )
+        self._mark.colors = palette
+        self._mark.update()
         for key, glyph in zip(
             _PANES,
             ("\ue943", "\ue9d9", "\ue80a", "\ue8b5", "\ue81c", "\ue8fd", "\ue713", "\ue946"),

@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mathagent.app.i18n import workspace as W
 from mathagent.app.i18n import zh_CN as T
 from mathagent.core.contracts import JsonObject, JsonValue, new_id
 from mathagent.core.dynamic_types import DynamicModel, TimeResponse, transfer_plant
@@ -278,7 +279,9 @@ class DynamicsView(QWidget):
         self.prompt = QLineEdit()
         self.prompt.setObjectName("modelIntent")
         self.prompt.setAccessibleName("动态系统问题描述")
-        self.prompt.setPlaceholderText("描述对象、初态、控制器、采样周期和执行器范围…")
+        self.prompt.setPlaceholderText(
+            "例如，建一个电机 PID，目标 1500 rpm。未指定参数采用仿真示例值。"
+        )
         self.propose = _button("建模并仿真", "quietAction")
         ai.addWidget(self.prompt, 1)
         ai.addWidget(self.propose)
@@ -441,6 +444,23 @@ class DynamicsView(QWidget):
             _label("支持开环、PID、LQR 与线性策略训练。\n训练使用独立初态工况评估。", "sheetMeta")
         )
         layout.addLayout(guide, 2)
+        self.tour = QFrame()
+        self.tour.setObjectName("examplePane")
+        tour = QVBoxLayout(self.tour)
+        tour.setContentsMargins(28, 20, 28, 20)
+        tour.setSpacing(14)
+        tour.addStretch()
+        tour.addWidget(_label("闭环温控", "panelHeading"))
+        tour.addWidget(_label("τ · dx/dt + x = K · u", "plantEquation"))
+        tour.addWidget(_label("K = 0.8      τ = 40 s      y = x + 25 °C", "sheetMeta"))
+        note = _label(W.THERMAL_HELP, "sheetHint")
+        note.setWordWrap(True)
+        tour.addWidget(note)
+        self.try_demo = _button(W.THERMAL, "focalAction")
+        self.try_demo.clicked.connect(self.show_demo)
+        tour.addWidget(self.try_demo, 0, Qt.AlignmentFlag.AlignLeft)
+        tour.addStretch()
+        layout.addWidget(self.tour, 4)
         experiment = QFrame()
         experiment.setObjectName("entryExperiment")
         demo = QVBoxLayout(experiment)
@@ -479,6 +499,11 @@ class DynamicsView(QWidget):
         layout.addWidget(self.demo_panel, 4)
         self.demo_panel.hide()
         return page
+
+    def show_demo(self) -> None:
+        self.tour.hide()
+        self.demo_panel.show()
+        self.demo_target.setFocus()
 
     def _demo_changed(self, value: int) -> None:
         self.demo_readout.setText(f"{value} °C")
@@ -570,6 +595,8 @@ class DynamicsView(QWidget):
         self.changed.emit()
 
     def _actions(self) -> None:
+        for action in (self.new_plant, self.new_tf, self.raw):
+            action.setVisible(self.model is not None)
         self.run.setEnabled(self.model is not None and not self._busy)
         self.pin.setEnabled(self.response is not None and not self._busy)
         has_response = self.response is not None and not self._busy
@@ -654,6 +681,7 @@ class DynamicsView(QWidget):
         self.chart.set_playhead(None)
 
     def clear(self) -> None:
+        self.tour.show()
         self.demo_panel.hide()
         self._reset_replay()
         self.model = self.baseline = self.response = None
@@ -824,7 +852,8 @@ class DynamicsView(QWidget):
         self.flow.target = model.target
         self.flow.update()
         self.flow.pulse()
-        self.revision.setText("修订  " + str(snapshot.get("revision_id", ""))[-8:])
+        prefix = "示例试算 · " if snapshot.get("skill") or snapshot.get("assumptions") else ""
+        self.revision.setText(prefix + "修订  " + str(snapshot.get("revision_id", ""))[-8:])
         self.notify("调整左侧参数，再运行仿真；点击信号模块可定位对应参数。")
         self.gain.clear()
         self._actions()

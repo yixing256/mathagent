@@ -174,3 +174,13 @@ REPLAY_TIME: Final[str] = "t = {time:.4g} s"
 MODEL_REPLACE_TITLE = "替换当前草稿"
 MODEL_REPLACE_MESSAGE = "新模型生成后将替换表格中尚未求解的修改。继续建模？"
 PROVIDER_HINT = "请求路径 {path}  ·  密钥由 Windows 凭据管理器保存"
+ASSISTANT_INTRO = "先说目标，参数可以稍后补。选一个本机示例，或直接输入一句话。"
+ASSISTANT_HINT = "本机技能可离线运行，其他问题将发给所选模型。"
+CONTROL_FORM_HINT = "留空用灰色示例值。可带单位，如 1 ms。仅用于仿真，未经实机验证。"
+SAMPLE_HINT = (
+    "从 Excel 复制两列 x、y，或逐行填写，用逗号、空格或制表符分隔。最多 10000 行，仅在本机处理。"
+)
+CONTROL_RESULT_HINT = "可直接回复新目标，或输入 Kp、Ki、Kd。"
+CONTROL_ASSUMPTION = "未指定参数采用示例值，仅用于仿真。"
+CONTROL_PROGRESS = "已生成模型，正在本机求解。"
+REMOTE_PROGRESS = "已建好模型，正在本机求解。可在「搭建」中调整参数。"

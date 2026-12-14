@@ -1,7 +1,7 @@
 /* ==========================================================================
  * MathAgent 数字建模工作台 · 设计令牌（唯一配色 / 尺寸来源）
  * --------------------------------------------------------------------------
- * 来源：Web 工作台 index.html 的 :root / :root[data-theme="dark"] 变量块。
+ * 深空工作台配色与用途见 DESIGN.md。
  * 用法：本文件不直接 setStyleSheet；services/resources.py 解析下方 @tokens
  *       段，把 components.qss 中的 @name@ 占位符替换后交给 Qt。
  * 规则：主题切换只换 [light] / [dark] 段，组件样式绝不复制两份；
@@ -26,30 +26,34 @@ border_w = 1px
 accent_h = 3px
 tab_radius = 11px
 # 逻辑像素。面板投影预留完整的下沿，紧凑信号节点使用较短的投影。
+ws_radius = 7px
+ws_body = 13px
+ws_heading = 18px
+ws_pad = 6px
 ws_shadow_spread = 11
 ws_shadow_drop = 4
 ws_node_spread = 7
 ws_node_drop = 3
 
 [light]
-ws_canvas = #F3F6F8
+ws_canvas = #EDF3FA
 ws_paper = #FFFFFF
-ws_rail = #FFFFFF
+ws_rail = #F8FBFF
 ws_rail_fg = #48566B
-ws_rail_dim = #5E6B7E
-ws_rail_sel = #DCEDF0
+ws_rail_dim = #4C6078
+ws_rail_sel = #DDEEFF
 ws_ink = #202B3C
-ws_muted = #5E6B7E
-ws_line = #DCE2EB
-ws_accent = #006B66
+ws_muted = #4C6078
+ws_line = #CDDCEA
+ws_accent = #006394
 ws_on_accent = #FFFFFF
-ws_active = #DBEEF0
+ws_active = #DDEEFF
 ws_plot = #FFFFFF
 ws_plot_grid = #E7ECF2
 ws_trace = #315FD5
-ws_orbit = #7654C8
+ws_orbit = #5259BD
 ws_limit = #B76B27
-ws_axis = #5E6B7E
+ws_axis = #4C6078
 ws_shadow = #40202B3C
 bg = #eef1f6
 panel = #ffffff
@@ -81,22 +85,22 @@ nav_active_shadow = rgba(47,109,246,89)
 gate_mask = rgba(15,23,34,140)
 
 [dark]
-ws_canvas = #10141B
-ws_paper = #181E28
-ws_rail = #131821
+ws_canvas = #070E1A
+ws_paper = #101D30
+ws_rail = #0B1627
 ws_rail_fg = #BDC8DA
 ws_rail_dim = #A6B5CB
-ws_rail_sel = #20373C
+ws_rail_sel = #14314D
 ws_ink = #EDF2FA
-ws_muted = #9FADC3
-ws_line = #303B4A
-ws_accent = #75E3CE
-ws_on_accent = #092F30
-ws_active = #233C45
-ws_plot = #181E28
-ws_plot_grid = #313D4F
-ws_trace = #78B5F9
-ws_orbit = #B49AFD
+ws_muted = #A9BDD3
+ws_line = #2A405A
+ws_accent = #88D9FF
+ws_on_accent = #072136
+ws_active = #193956
+ws_plot = #101D30
+ws_plot_grid = #253952
+ws_trace = #79AFFF
+ws_orbit = #97A9FF
 ws_limit = #FFC07C
 ws_axis = #A7B6CC
 ws_shadow = #A6000000

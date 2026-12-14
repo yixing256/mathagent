@@ -147,6 +147,9 @@ def parse_line(line: str) -> list[LLMChunk]:
         delta = choice.get("delta")
         if not isinstance(delta, Mapping):
             delta = {}
+        thinking = delta.get("reasoning_content")
+        if isinstance(thinking, str) and thinking:
+            chunks.append(LLMChunk(ChunkKind.THINKING_DELTA, text=thinking))
         text = delta.get("content")
         if isinstance(text, str) and text:
             chunks.append(LLMChunk(ChunkKind.TEXT_DELTA, text=text))

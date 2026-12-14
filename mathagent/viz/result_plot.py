@@ -74,7 +74,7 @@ class BarChart(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         width, height = self.width(), self.height()
-        left, right, top, bottom = 52, 16, 18, 34
+        left, right, top, bottom = 72, 16, 21, 44
         plot_w, plot_h = max(1, width - left - right), max(1, height - top - bottom)
 
         if not self._series.values:
@@ -110,6 +110,7 @@ class BarChart(QWidget):
         count = len(self._series.values)
         group = plot_w / count
         bar_w = min(48.0, group * 0.55)
+        label_step = max(1, int(82 / group) + 1)
         for index, value in enumerate(self._series.values):
             center = left + (index + 0.5) * group
             endpoint = baseline - (value / scale) / span * plot_h
@@ -120,17 +121,23 @@ class BarChart(QWidget):
             gradient.setColorAt(0.0, self._brand)
             gradient.setColorAt(1.0, self._violet)
             painter.fillRect(QRectF(x, bar_top, bar_w, bar_h), gradient)
+            if index % label_step:
+                continue
+            slot = min(group * label_step, plot_w)
+            label_x = max(left, min(center - slot / 2, left + plot_w - slot))
             painter.setPen(self._ink)
             painter.drawText(
-                QRectF(center - group / 2, max(0, endpoint - 18), group, 18),
+                QRectF(label_x, max(0, endpoint - 19 if value >= 0 else endpoint), slot, 18),
                 Qt.AlignmentFlag.AlignCenter,
                 f"{value:.4g}",
             )
             painter.setPen(self._muted)
             painter.drawText(
-                QRectF(center - group / 2, top + plot_h + 2, group, 20),
+                QRectF(label_x, top + plot_h + 2, slot, 20),
                 Qt.AlignmentFlag.AlignCenter,
-                self._series.labels[index],
+                painter.fontMetrics().elidedText(
+                    self._series.labels[index], Qt.TextElideMode.ElideMiddle, int(slot) - 5
+                ),
             )
 
         painter.setPen(self._muted)
@@ -138,7 +145,7 @@ class BarChart(QWidget):
         painter.drawText(
             QRectF(0, height - 16, width, 16),
             Qt.AlignmentFlag.AlignCenter,
-            f"横轴：变量 ID · 纵轴：{unit} · 蓝紫渐变=本次运行",
+            f"变量  /  {unit}",
         )
 
 

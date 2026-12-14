@@ -15,6 +15,7 @@ from ..ai.client import LLMClient
 from ..ai.contracts import Capability, ChunkKind, FinishReason, LLMRequest, Message, Usage
 from ..ai.errors import LLMError, LLMErrorCode
 from ..ai.profiles import capabilities_for
+from .assistant_progress import ThinkingPreview
 from .solution_view import run_from_record
 
 if TYPE_CHECKING:
@@ -295,6 +296,7 @@ class ExplainService:
         request: LLMRequest | None = None,
         should_stop: Callable[[], bool] | None = None,
         on_delta: Callable[[str], None] | None = None,
+        on_thinking: Callable[[str], None] | None = None,
     ) -> ExplainOutcome:
         try:
             req = request or self.build_request(run)
@@ -310,12 +312,15 @@ class ExplainService:
         parts: list[str] = []
         usage = Usage()
         finish: FinishReason | None = None
+        preview = ThinkingPreview(on_thinking)
         try:
             for chunk in self.client.stream(req, should_stop):
                 if chunk.kind is ChunkKind.TEXT_DELTA:
                     parts.append(chunk.text)
                     if on_delta is not None:
                         on_delta(chunk.text)
+                elif chunk.kind is ChunkKind.THINKING_DELTA:
+                    preview.push(chunk.text)
                 elif chunk.kind is ChunkKind.USAGE and chunk.usage is not None:
                     usage = usage.merged(chunk.usage)
                 elif chunk.kind is ChunkKind.DONE and chunk.finish_reason is not None:
@@ -335,6 +340,8 @@ class ExplainService:
                 exc.retry_after,
             )
             return self._persist(run, req, outcome)
+        finally:
+            preview.finish()
 
         text = "".join(parts)
         if text:
@@ -353,6 +360,7 @@ class ExplainService:
         request: LLMRequest | None = None,
         should_stop: Callable[[], bool] | None = None,
         on_delta: Callable[[str], None] | None = None,
+        on_thinking: Callable[[str], None] | None = None,
     ) -> ExplainOutcome:
         """发送所选运行的摘要，把回复或中断记录追加到同一运行。
 
@@ -360,7 +368,7 @@ class ExplainService:
         工程读写失败时抛出存储异常，调用方据此提示用户保存失败。
         """
         view = run_from_record(store.load_run(run_id))
-        outcome = self.explain(view, request, should_stop, on_delta)
+        outcome = self.explain(view, request, should_stop, on_delta, on_thinking)
         if outcome.record is not None:
             store.append_explanation(run_id, outcome.record)
         return outcome

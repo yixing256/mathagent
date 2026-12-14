@@ -15,7 +15,7 @@ from mathagent.services.project_store import ProjectStore
 from PySide6.QtCore import QEvent, QObject, QSettings, Qt
 from PySide6.QtWidgets import QApplication, QFileDialog, QPushButton, QWidget
 
-from tests.contract.helpers import FAKE_ENV, FAKE_KEY, transport_returning
+from tests.contract.helpers import FAKE_ENV, FAKE_KEY, read_fixture, transport_returning
 from tests.contract.test_studio_providers import stream
 
 
@@ -65,6 +65,140 @@ def wait_record(window, qtbot, count):
         timeout=30000,
     )
     return results.selected_record
+
+
+def test_thinking_in_workbench(studio_window, qtbot, monkeypatch):
+    window = studio_window
+    view = window._studio
+    connection = providers.Connection(
+        "deepseek", FAKE_ENV["MATHAGENT_LLM_BASE_URL_OPENAI_COMPATIBLE"], "deepseek-flash"
+    )
+    monkeypatch.setattr(providers, "default_env", lambda: {})
+    client = providers.provider_client(connection, MemoryStore({connection.account: FAKE_KEY}))
+    client.transport = transport_returning(read_fixture("openai_thinking.sse"))
+    monkeypatch.setattr("mathagent.services.script_assistant.provider_client", lambda _: client)
+    window._use_connection(connection)
+    view.prompt.setPlainText("模拟有刷驱动器到 1250 转")
+    view.send.click()
+    record = wait_record(window, qtbot, 1)
+    view.trace.toggle.click()
+    assert view.trace.details.isVisible()
+    assert "选择直流模型" in view.trace.details.toPlainText()
+    assert "选择直流模型" not in str(record.input_snapshot) + view.chat.toPlainText()
+    capture(window, qtbot, "thinking")
+    monkeypatch.setattr("mathagent.app.views.ai_view.provider_client", lambda _: client)
+    client.transport = transport_returning(
+        'data: {"choices":[{"delta":{"reasoning_content":"检查误差。"}}]}\n\n'
+        + stream("已接近目标")
+    )
+    panel = window._ai_view
+    window._switch_pane("ai")
+    with qtbot.waitSignal(panel.stopped, timeout=5000):
+        panel._send.click()
+    assert "检查误差" in panel.trace.details.toPlainText()
+    assert panel._answer.toPlainText() == "已接近目标"
+    assert "检查误差" not in str(window._store.load_run(record.run_id).explanations)
+
+
+def test_one_sentence_motor_pid(studio_window, qtbot, monkeypatch):
+    window = studio_window
+    view = window._studio
+    monkeypatch.setattr(
+        "mathagent.services.script_assistant.provider_client",
+        lambda _: pytest.fail("本机技能不得发出网络请求"),
+    )
+    capture(window, qtbot, "start")
+    for action in view.welcome.findChildren(QPushButton):
+        action.click()
+        assert view.prompt.toPlainText() == action.text()
+    view.prompt.setPlainText("我要建一个电机的pid")
+    view.send.click()
+    first = wait_record(window, qtbot, 1)
+    assert first.input_snapshot["skill"] == "motor_pid"
+    assert "示例" in view.chat.toPlainText()
+    assert "本机 MCP" in view.trace.details.toPlainText()
+    assert view.active.model.target == pytest.approx(1500)
+    assert window._results_view._solution.output[-1] == pytest.approx(1500, abs=0.01)
+    assert view.parameters.isVisible()
+    capture(window, qtbot, "motor")
+    view.trace.toggle.click()
+    capture(window, qtbot, "steps")
+    assert view.send.mapTo(window, view.send.rect().bottomRight()).y() < window.height()
+    view.parameters.click()
+    form = view.control_form
+    assert form.isVisible()
+    form.physical.click()
+    assert form.entries["r"].isVisible()
+    form.entries["r"].setText("1.8")
+    capture(window, qtbot, "physical")
+    form.basic.click()
+    form.entries["target"].setText("1200")
+    form.entries["voltage"].setText("-12")
+    form.apply.click()
+    qtbot.waitUntil(lambda: "电压" in form.error.text())
+    assert view.active.model.target == pytest.approx(1500)
+    capture(window, qtbot, "parameter-error")
+    assert form.apply.mapTo(window, form.apply.rect().bottomRight()).y() < window.height()
+    form.entries["voltage"].setText("24 V")
+    form.entries["dt"].setText("1 ms")
+    assert not form.error.text()
+    capture(window, qtbot, "parameters")
+    window._run_current()
+    second = wait_record(window, qtbot, 2)
+    assert second.input_snapshot["parent_revision_id"] == first.input_snapshot["revision_id"]
+    assert view.active.model.target == pytest.approx(1200)
+    view.prompt.setPlainText("目标改成1800转，Kp=0.02")
+    view.send.click()
+    third = wait_record(window, qtbot, 3)
+    assert third.input_snapshot["specified"] == {
+        "voltage": 24,
+        "kp": 0.02,
+        "target": 1800,
+        "r": 1.8,
+        "dt": 0.001,
+    }
+    assert view.active.model.limits[1] == pytest.approx(24)
+    assert "1800" in view.chat.toPlainText()
+    view.prompt.setPlainText("改为6000")
+    view.send.click()
+    wait_record(window, qtbot, 4)
+    assert "稳态范围" in view.chat.toPlainText()
+    view.clear_chat.click()
+    assert not view.parameters.isVisible() and not view.trace.isVisible()
+    assert view.welcome.isVisible()
+
+
+def test_paste_samples(studio_window, qtbot, monkeypatch):
+    window = studio_window
+    view = window._studio
+    monkeypatch.setattr(
+        "mathagent.services.script_assistant.provider_client",
+        lambda _: pytest.fail("粘贴样本不应使用网络"),
+    )
+    view.prompt.setPlainText("我要做一个二次拟合")
+    view.send.click()
+    record = wait_record(window, qtbot, 1)
+    assert "合成" in record.input_snapshot["assumptions"]
+    view.paste_samples.click()
+    form = view.sample_form
+    assert form.isVisible()
+    assert form.curve.currentText() == "二次多项式"
+    form.data.setPlainText("x\ty\n1\t2\n2\t\n3\t6")
+    form.apply.click()
+    qtbot.waitUntil(lambda: "第 3 行" in form.error.text())
+    assert view.editor.toPlainText() == record.input_snapshot["script"]
+    form.data.setPlainText("x\ty\n1\t3\n2\t5\n3\t7\n4\t9")
+    form.curve.setCurrentIndex(0)
+    assert not form.error.text()
+    assert "第 3 行" not in view.output.text()
+    capture(window, qtbot, "samples")
+    window._run_current()
+    record = wait_record(window, qtbot, 2)
+    assert "assumptions" not in record.input_snapshot
+    assert window._results_view._solution.parameters == pytest.approx({"a": 2, "b": 1})
+    assert "输入样本" in view.editor.toPlainText()
+    view.clear_chat.click()
+    assert not form.data.toPlainText()
 
 
 def test_builder_clicks_stay_in_main_window(studio_window, qapp, qtbot):

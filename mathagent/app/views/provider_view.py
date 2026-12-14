@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from mathagent.app.i18n import zh_CN as T
 from mathagent.app.services_bridge import WorkbenchJobs
+from mathagent.app.views.widgets import set_property
 from mathagent.services.providers import (
     LEGACY,
     PRESETS,
@@ -135,7 +136,12 @@ class ProviderPanel(QFrame):
         heading = QLabel("模型与供应商")
         heading.setObjectName("startHeading")
         outer.addWidget(heading)
-        outer.addSpacing(16)
+        self.filter = QLineEdit()
+        self.filter.setPlaceholderText("查找供应商")
+        self.filter.setAccessibleName("查找供应商")
+        self.filter.setClearButtonEnabled(True)
+        self.filter.textChanged.connect(self._filter)
+        outer.addSpacing(10)
         row = QHBoxLayout()
         outer.addLayout(row, 1)
         row.setSpacing(32)
@@ -149,6 +155,11 @@ class ProviderPanel(QFrame):
         self.listing = QListWidget()
         self.listing.setFixedWidth(202)
         self.listing.setAccessibleName("选择供应商")
+        sidebar.addWidget(self.filter)
+        self.no_match = QLabel("未找到匹配的供应商")
+        self.no_match.setObjectName("sheetHint")
+        self.no_match.hide()
+        sidebar.addWidget(self.no_match)
         sidebar.addWidget(self.listing)
         layout = QVBoxLayout()
         layout.setSpacing(14)
@@ -209,6 +220,7 @@ class ProviderPanel(QFrame):
         layout.addWidget(self.hint)
         self.feedback = QLabel()
         self.feedback.setWordWrap(True)
+        self.feedback.setObjectName("sheetMeta")
         self.feedback.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.feedback)
         actions = QHBoxLayout()
@@ -229,8 +241,19 @@ class ProviderPanel(QFrame):
         self.listing.currentRowChanged.connect(self._select)
         self._requested: Connection | None = None
 
+    def _filter(self, text: str) -> None:
+        needle = text.strip().casefold()
+        found = False
+        for row in range(self.listing.count()):
+            item = self.listing.item(row)
+            item.setHidden(needle not in item.toolTip().casefold())
+            found |= not item.isHidden()
+        self.no_match.setVisible(bool(needle) and not found)
+
     def refresh(self, requested: Connection | None = None) -> None:
         self.leave()
+        self.filter.clear()
+        self.feedback.setText("正在读取供应商列表…")
         self._requested = requested
         self.active = saved_connection(self.settings)
         self.listing.clear()
@@ -252,6 +275,7 @@ class ProviderPanel(QFrame):
             item.setToolTip(entry.label + " · " + PROTOCOLS[entry.protocol])
             self.listing.addItem(item)
         self.listing.setCurrentRow(current)
+        self._filter(self.filter.text())
 
     def _new(self) -> None:
         self.listing.setCurrentRow(-1)
@@ -278,6 +302,7 @@ class ProviderPanel(QFrame):
 
     def _edit(self, connection: Connection) -> None:
         self.jobs.cancel()
+        set_property(self.feedback, "state", "")
         self.connection = connection
         self._environment_key = False
         self._configured_address = ""
@@ -362,6 +387,7 @@ class ProviderPanel(QFrame):
             self.key.setEnabled(not self._environment_key)
 
     def _error(self, message: str) -> None:
+        set_property(self.feedback, "state", "bad")
         self.feedback.setText(message)
 
     def _submit(self, test: bool) -> None:
@@ -383,6 +409,7 @@ class ProviderPanel(QFrame):
             model=self.model.currentText().strip(),
         )
         secret = self.key.text().strip()
+        set_property(self.feedback, "state", "")
         self.feedback.setText("正在测试连接…" if test else "正在保存…")
         self.jobs.start(
             lambda stop: configure_provider(connection, secret, test, stop),

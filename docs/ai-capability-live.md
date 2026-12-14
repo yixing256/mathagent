@@ -3,11 +3,43 @@
 本文件记录「对着真服务测出来的」能力结论，是 `mathagent/ai/profiles.py` 里矩阵的依据。
 断言「支持」的维度必须有真机用例；没测过的一律写「未测」，不允许凭文档猜。
 
+## 2026-12-14 · 一句话建模与过程展示
+
+| 工作台档案 | 主动请求思考 | 收到思考片段 | 本次证据 |
+|---|---|---|---|
+| deepseek 的 deepseek-flash 精确匹配，OpenAI 协议 | 支持，建模侧栏和结果解读自动启用 | reasoning_content | 开关沿用下文的历史实测，新增 SSE 回放 |
+| 其它 OpenAI 工作台预设、自建档案 | 未测，不发开关 | 有 reasoning_content 时显示 | SSE 回放 |
+| Anthropic 工作台预设、自建档案 | 未测，不发开关 | 有 thinking_delta 时显示，忽略签名和加密内容 | SSE 回放 |
+| 旧版兼容档案 | 沿用已有模型矩阵 | 按所选协议接收 | 双协议回放 |
+
+接收和主动开启分开判断。仅展示供应商返回的可见文字，缺少时只列实际工作步骤。过程区可折叠，仅保留本次，最多显示 16000 字。思考与正文分流，脱敏后显示思考，思考不进入模型、后续请求、运行记录或结果解读存档。显式环境变量 never、on 仍优先。下文的默认关闭策略适用于未请求思考的旧版调用。开启会增加延迟和输出用量。
+
+字段依据见 [DeepSeek 流式示例](https://api-docs.deepseek.com/guides/thinking_mode/) 和 [Anthropic 流式事件](https://platform.claude.com/docs/en/build-with-claude/streaming)。回放只验证客户端行为，具体服务是否返回这些字段须独立联调。
+
+### 本地建模工具
+
+在「模型搭建 → AI 助手」输入“我要建一个电机的 PID”，选择「生成并运行」。本地技能生成可编辑文档并交由原有求解器仿真。输入“改成 1200 转，Kp=0.02”继续调整。参数表留空使用示例值，填写后应用并重跑。新对话清除续改状态，手动编辑文档后停用原参数表，避免覆盖改动。勾选附带模型会将文档发送给所选服务。
+
+| MCP 工具 | 默认试算 | 适用假设 |
+|---|---|---|
+| motor_pid | 1500 rpm，12 V，采样 1 ms | 空载直流电机，电流与角速度两个状态，单向供电 |
+| thermal_pid | 60 °C，室温 20 °C | 一阶热过程，加热功率 0 至 100% |
+| tank_pid | 液位 1.2 m | 初始空箱，线性排水 |
+| fit_samples | 直线或二次多项式拟合 | 未提供数据时用标明来源的合成样本 |
+
+参数表分为「目标与控制」和「对象参数」。电机可填 24 V、5 mH、1 ms 等带单位数值，程序会换算成文档单位。输入超过对象稳态范围的目标时仍保留仿真，同时提示模型约束。修改数值后用「应用并运行」或 Ctrl+Enter 复算。
+
+输入“做一个二次拟合”可以先得到示例。点击「粘贴拟合数据」，粘贴 Excel 的两列，第一列作为 x、第二列作为 y。支持逗号、制表符或空白分隔，每行一组，最多 10000 行。也可以在对话里首行写“直线拟合”，后面逐行给数据。粘贴面板单独在本机校验，错误提示会指出行号。勾选附带模型后再从对话框请求修改时，文档中的样本也将随请求发送。
+
+参数、单位、方程和来源见生成的源码。所有默认值仅供试算。参数表可修改电机常数、PID 增益、采样周期和仿真时长。无可用网络时仍可使用这些本机指令。其它描述交给配置的模型，请求单个 JSON 动作，允许选择已注册工具、提出带试算假设的 TOML 草案或追问一项条件。工具不依赖供应商的原生函数调用能力，不执行模型提供的程序。
+
+应用内使用独立会话。源码环境可用 `python -m mathagent.services.model_mcp` 启动同一组标准输入输出工具。采用 [MCP 2025-06-18 初始化流程](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle) 和 [工具接口](https://modelcontextprotocol.io/specification/2025-06-18/server/tools)，只返回文档，不读工程、文件或密钥。
+
 ## 2026-12-13 · 工作台档案与离线协议契约
 
 | 档案 | 协议 | 模型候选 | system_field | max_tokens | stop | stream | cancel | tools | json_mode | vision | thinking | usage |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| deepseek | OpenAI | deepseek-flash / deepseek-v4-pro | 消息 | 支持 | stop | SSE | 客户端 | 未测 | 未测 | 未测 | 未测 | 未测 |
+| deepseek | OpenAI | deepseek-flash / deepseek-v4-pro | 消息 | 支持 | stop | SSE | 客户端 | 未测 | 未测 | 未测 | 支持 / 未测 | 未测 |
 | qwen | OpenAI | qwen-plus / qwen-flash / qwen3.7-plus / qwen4-max | 消息 | 支持 | stop | SSE | 客户端 | 未测 | 未测 | 未测 | 未测 | 未测 |
 | deepseek-anthropic | Anthropic | deepseek-flash / deepseek-v4-pro | 独立 | 支持 | stop_sequences | SSE | 客户端 | 未测 | 不支持 | 未测 | 未测 | 未测 |
 | qwen-anthropic | Anthropic | qwen-plus / qwen-flash / qwen3.7-plus / qwen4-max | 独立 | 支持 | stop_sequences | SSE | 客户端 | 未测 | 不支持 | 未测 | 未测 | 未测 |

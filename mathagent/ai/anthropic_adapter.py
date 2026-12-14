@@ -161,6 +161,10 @@ def parse_stream(lines: Iterable[str]) -> Iterator[LLMChunk]:
                 and delta["text"]
             ):
                 yield LLMChunk(ChunkKind.TEXT_DELTA, text=delta["text"])
+            elif delta.get("type") == "thinking_delta":
+                thinking = delta.get("thinking")
+                if isinstance(thinking, str) and thinking:
+                    yield LLMChunk(ChunkKind.THINKING_DELTA, text=thinking)
             elif delta.get("type") == "input_json_delta":
                 index = data.get("index")
                 if type(index) is not int or index not in tool_indices:

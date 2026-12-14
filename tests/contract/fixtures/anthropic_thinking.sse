@@ -1,0 +1,23 @@
+event: content_block_start
+data: {"index":0,"content_block":{"type":"thinking","thinking":""}}
+
+event: content_block_delta
+data: {"index":0,"delta":{"type":"thinking_delta","thinking":"核对目标转速，"}}
+
+event: content_block_delta
+data: {"index":0,"delta":{"type":"thinking_delta","thinking":"选择直流模型。"}}
+
+event: content_block_delta
+data: {"index":0,"delta":{"type":"signature_delta","signature":"hidden"}}
+
+event: content_block_start
+data: {"index":1,"content_block":{"type":"redacted_thinking","data":"hidden"}}
+
+event: content_block_delta
+data: {"index":2,"delta":{"type":"text_delta","text":"{\"tool\":\"motor_pid\",\"arguments\":{\"target\":1250}}"}}
+
+event: message_delta
+data: {"delta":{"stop_reason":"end_turn"}}
+
+event: message_stop
+data: {}

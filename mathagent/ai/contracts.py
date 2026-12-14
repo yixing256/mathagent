@@ -18,6 +18,7 @@ class Capability(str, Enum):
 
 
 class ChunkKind(str, Enum):
+    THINKING_DELTA = "thinking_delta"
     TEXT_DELTA = "text_delta"
     TOOL_DELTA = "tool_delta"
     USAGE = "usage"
@@ -95,6 +96,7 @@ class LLMRequest:
     stream: bool = True
     timeout_s: float = 120.0
     metadata: Mapping[str, Any] = field(default_factory=dict)
+    prefer_thinking: bool = False
 
     @property
     def run_id(self) -> str:
