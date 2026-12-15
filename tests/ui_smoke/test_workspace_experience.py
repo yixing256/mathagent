@@ -75,7 +75,10 @@ def test_starting_paths_and_filter(desk, qtbot, monkeypatch):
     model = desk._model_view
     model.from_csv.click()
     assert desk._vm.pane == "import"
-    qtbot.waitUntil(lambda: desk._import_view._preview.rowCount() == 2)
+    assert desk.data_view.blank.isVisible()
+    desk.data_view.start("时间,温度\n0,12\n1,15")
+    qtbot.waitUntil(lambda: desk.data_view._preview.rowCount() == 2)
+    assert not desk.docs.book.datasets
     desk._tabs["model"].click()
     model.production.click()
     assert model.model_shape == (2, 1) and model.starts.isHidden()

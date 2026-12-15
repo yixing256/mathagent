@@ -34,7 +34,7 @@ def test_portable_book(tmp_path):
     assert book.data(data.key) == updated
     linear.version = 1
     linear.dataset = data.key
-    linear.mapping = {"x": "时间"}
+    linear.mapping = {"kind": "linear", "names": "时间"}
     case = profit_case()
     store.save_book(book)
     snap = linear.snapshot()

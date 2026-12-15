@@ -31,8 +31,11 @@ class Dataset:
     version: int = 1
     key: str = field(default_factory=lambda: new_id("data"))
     note: str = "导入"
+    types: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        if self.types and len(self.types) != len(self.columns):
+            raise ValueError("数据类型与列数不匹配")
         if not self.name.strip() or not self.columns or not all(self.columns):
             raise ValueError("数据集名称和列名不能为空")
         if len(set(self.columns)) != len(self.columns):
@@ -40,7 +43,7 @@ class Dataset:
         if self.version < 1 or not self.rows:
             raise ValueError("需要至少一行有效数据")
         for i, row in enumerate(self.rows, 1):
-            if len(row) != len(self.columns):
+            if len(row) != len(self.columns) or any(not isinstance(v, str) for v in row):
                 raise ValueError(f"第 {i} 行列数与表头不一致")
 
 
@@ -127,6 +130,7 @@ class Book:
                     **{
                         **d,
                         "columns": tuple(d["columns"]),
+                        "types": tuple(d.get("types", [])),
                         "rows": tuple(tuple(r) for r in d["rows"]),
                     }
                 )
@@ -144,6 +148,12 @@ class Book:
                     raise ValueError("工程草稿损坏")
                 book.rename(m.key, m.name)
                 if m.dataset:
+                    if not isinstance(m.mapping, dict) or m.mapping.get("kind") not in (
+                        "fit",
+                        "linear",
+                        "dynamic",
+                    ):
+                        raise ValueError("字段映射损坏")
                     book.data(m.dataset, m.version)
             return book
         except (KeyError, TypeError, AttributeError) as exc:

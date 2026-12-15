@@ -63,8 +63,8 @@ from mathagent.app.main_window import MainWindow
 from mathagent.app.viewmodels.workbench_vm import Mode, Theme
 from mathagent.app.views.about_view import AboutView
 from mathagent.app.views.ai_view import AiView
+from mathagent.app.views.datasets import DataView
 from mathagent.app.views.dynamics_view import DynamicsView
-from mathagent.app.views.import_view import ImportView
 from mathagent.app.views.model_view import ModelView
 from mathagent.app.views.orbit import Orbit, SkyBand
 from mathagent.app.views.provider_view import ModelPicker, ProviderPanel, saved_connection
@@ -136,7 +136,7 @@ _PANES = {
     "studio": "模型搭建",
     "dynamics": "动态仿真",
     "model": "线性表格",
-    "import": "数据导入",
+    "import": "数据工作区",
     "run": "运行记录",
     "ai": "结果解读",
     "providers": "模型管理",
@@ -707,7 +707,8 @@ class WorkspaceWindow(MainWindow):
         self._studio.examples.addActions([self._pump_action, self._thermal_action])
         self._dynamics = DynamicsView()
         self._model_view = WorkspaceModel()
-        self._import_view = ImportView()
+        self.data_view = DataView()
+        self._import_view = self.data_view
         self._results_view = ResultsView()
         self._ai_view = AiView()
         self._ai_view._protocol.hide()
@@ -719,7 +720,7 @@ class WorkspaceWindow(MainWindow):
             ("studio", self._studio),
             ("dynamics", self._dynamics),
             ("model", self._model_view),
-            ("import", self._import_view),
+            ("import", self.data_view),
             ("run", self._results_view),
             ("ai", self._ai_view),
             ("providers", self._providers),
@@ -759,6 +760,7 @@ class WorkspaceWindow(MainWindow):
         self._switch_pane("studio")
         self._update_chips()
         self.docs = Documents(self)
+        self.data_view.docs = self.docs
         self._head_layout.insertWidget(4, self.docs.picker)
         self._tabs["ai"].hide()
         self._tabs["ai"].setShortcut(QKeySequence())
@@ -1040,7 +1042,6 @@ class WorkspaceWindow(MainWindow):
         self._bridge.resultReady.connect(self._on_result)
         self._bridge.failed.connect(self._on_failed)
         self._bridge.settled.connect(self._on_settled)
-        self._import_view.modelReady.connect(self._imported)
         self._model_view.sentenceSubmitted.connect(self._build_sentence)
         self._model_view.modelChanged.connect(self._model_changed)
         self._dynamics.requested.connect(self._simulate)
@@ -1094,6 +1095,8 @@ class WorkspaceWindow(MainWindow):
         ):
             event.ignore()
             return
+        self.data_view.jobs.cancel()
+        self.data_view.stats.cancel()
         self._studio.jobs.cancel()
         self._studio.plot_jobs.cancel()
         self._providers.leave()
@@ -1436,6 +1439,8 @@ class WorkspaceWindow(MainWindow):
         self._sync_inspector()
         if hasattr(self, "docs"):
             self.docs.record()
+            if name == "import":
+                self.data_view.refresh()
 
     def _snapshot(self, raw: JsonObject) -> JsonObject:
         return self.docs.snapshot(raw)
@@ -1457,6 +1462,7 @@ class WorkspaceWindow(MainWindow):
         if clear_editor:
             self._dynamics.clear()
             self._studio.reset()
+            self.data_view.reset()
         self._project_name = name
         self._project_menu.setTitle("工程")
         self.setWindowTitle(f"{name} · MathAgent")
