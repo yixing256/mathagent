@@ -211,3 +211,36 @@ def test_history_shared_draft(desk, qtbot):
     assert not docs.forward.isEnabled()
     docs.travel(-1)
     assert desk._vm.pane == "studio"
+
+
+def test_library_data_versions_and_manual_update(desk, qtbot, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog, QMessageBox
+
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_args, **_kwargs: ("测量", True))
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Yes)
+    desk._switch_pane("guide")
+    desk.guide.go.click()
+    qtbot.waitUntil(lambda: not desk._studio.jobs.is_busy)
+    assert desk.docs.book.current.name == "曲线拟合 1"
+    desk._switch_pane("import")
+    d = desk.data_view
+    d.start("x,y\n0,1\n1,3\n2,5")
+    qtbot.waitUntil(lambda: d.pending)
+    d.save.click()
+    d.new.click()
+    qtbot.waitUntil(lambda: desk._vm.pane == "studio")
+    first = desk.docs.book.current
+    assert first.version == 1 and first.name == "曲线拟合 2"
+    desk.docs.duplicate()
+    second = desk.docs.book.current
+    desk._switch_pane("import")
+    d.edit(0, 1, "2")
+    qtbot.waitUntil(lambda: len(desk.docs.book.datasets) == 2)
+    assert first.version == second.version == 1
+    d.update_model.click()
+    qtbot.waitUntil(lambda: second.version == 2)
+    assert first.version == 1
+    desk.docs.rollback()
+    assert desk.docs.book.current.version == 1
+    desk._switch_pane("compare")
+    assert "两次" in desk.compare.note.text()

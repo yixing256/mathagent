@@ -339,3 +339,13 @@ QStackedWidget#paneStack { background: transparent; border: none; }
     background: qlineargradient(x1:0,y1:0,x2:1,y2:0.5, stop:0 @ws_canvas@, stop:1 @ws_rail@);
     border: 1px solid @ws_line@;
 }
+
+#workspaceShell QHeaderView, #workspaceShell QTableCornerButton::section {
+    background: @ws_canvas@; border: none;
+}
+#workspaceShell QTreeWidget {
+    background: @ws_canvas@; color: @ws_ink@; border: 1px solid @ws_line@;
+    border-radius: 8px; padding: 6px;
+}
+#workspaceShell QTreeWidget::item { padding: 6px; }
+#workspaceShell QTreeWidget::item:selected { color: @ws_accent@; background: @ws_active@; }

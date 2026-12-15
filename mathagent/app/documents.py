@@ -148,6 +148,8 @@ class Documents(QObject):
                     self.w._run_count = len(items)
                     self.w._update_chips()
                     self.refresh()
+                    if self.w._vm.pane == "compare":
+                        self.w.compare.refresh()
 
             self.tree_job.start(lambda _: store.history(), loaded)
 

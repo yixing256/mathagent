@@ -65,6 +65,7 @@ from mathagent.app.views.about_view import AboutView
 from mathagent.app.views.ai_view import AiView
 from mathagent.app.views.datasets import DataView
 from mathagent.app.views.dynamics_view import DynamicsView
+from mathagent.app.views.library import Compare, Library
 from mathagent.app.views.model_view import ModelView
 from mathagent.app.views.orbit import Orbit, SkyBand
 from mathagent.app.views.provider_view import ModelPicker, ProviderPanel, saved_connection
@@ -137,10 +138,13 @@ _PANES = {
     "dynamics": "动态仿真",
     "model": "线性表格",
     "import": "数据工作区",
+    "templates": "模板库",
     "run": "运行记录",
+    "compare": "运行对比",
     "ai": "结果解读",
     "providers": "模型管理",
     "about": "关于",
+    "guide": "使用指南",
 }
 
 
@@ -152,7 +156,7 @@ class ToolButton(QPushButton):
         self.setObjectName("workspaceTool")
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedSize(70, 58)
+        self.setFixedSize(74, 53)
 
     def paintEvent(self, event: QPaintEvent) -> None:
         option = QStyleOptionButton()
@@ -161,10 +165,10 @@ class ToolButton(QPushButton):
         self.style().drawControl(QStyle.ControlElement.CE_PushButtonBevel, option, painter, self)
         state = QIcon.State.On if self.isChecked() else QIcon.State.Off
         self.icon().paint(
-            painter, 24, 7, 22, 22, Qt.AlignmentFlag.AlignCenter, QIcon.Mode.Normal, state
+            painter, 26, 5, 22, 22, Qt.AlignmentFlag.AlignCenter, QIcon.Mode.Normal, state
         )
         painter.setPen(self.palette().buttonText().color())
-        painter.drawText(0, 31, self.width(), 20, Qt.AlignmentFlag.AlignCenter, self.text())
+        painter.drawText(0, 28, self.width(), 20, Qt.AlignmentFlag.AlignCenter, self.text())
         painter.end()
 
 
@@ -698,6 +702,9 @@ class WorkspaceWindow(MainWindow):
         for key in ("dynamics", "model", "import", "about"):
             helpers.addAction(_PANES[key], self._tabs[key].click)
         helpers.addAction("模型与供应商", self._configure)
+        guide_action = self.menuBar().addAction("使用指南")
+        guide_action.setShortcut("F1")
+        guide_action.triggered.connect(lambda: self._switch_pane("guide"))
         self._studio.examples.addSeparator()
         self._studio.examples.addAction(self._production_example)
         self._pump_action = QAction("双泵供水 · 交互演示", self)
@@ -716,6 +723,9 @@ class WorkspaceWindow(MainWindow):
         self._providers = ProviderPanel(self._settings, self)
         self._return_to = "studio"
         self._about_view = AboutView()
+        self.templates = Library(self)
+        self.guide = Library(self, True)
+        self.compare = Compare(self)
         for key, widget in (
             ("studio", self._studio),
             ("dynamics", self._dynamics),
@@ -725,6 +735,9 @@ class WorkspaceWindow(MainWindow):
             ("ai", self._ai_view),
             ("providers", self._providers),
             ("about", self._about_view),
+            ("templates", self.templates),
+            ("guide", self.guide),
+            ("compare", self.compare),
         ):
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
@@ -762,6 +775,8 @@ class WorkspaceWindow(MainWindow):
         self.docs = Documents(self)
         self.data_view.docs = self.docs
         self._head_layout.insertWidget(4, self.docs.picker)
+        self._tabs["guide"].hide()
+        self._tabs["guide"].setShortcut(QKeySequence())
         self._tabs["ai"].hide()
         self._tabs["ai"].setShortcut(QKeySequence())
         self._results_view._explain.setText("询问助手")
@@ -1441,6 +1456,8 @@ class WorkspaceWindow(MainWindow):
             self.docs.record()
             if name == "import":
                 self.data_view.refresh()
+            if name == "compare":
+                self.compare.refresh()
 
     def _snapshot(self, raw: JsonObject) -> JsonObject:
         return self.docs.snapshot(raw)
@@ -1495,6 +1512,7 @@ class WorkspaceWindow(MainWindow):
         self._studio.set_theme(theme)
         self._dynamics.set_theme(theme)
         self._results_view._response_chart.set_theme(theme)
+        self.compare.chart.set_theme(theme)
         self._results_view.chart.set_theme_colors(
             palette["ws_accent"],
             palette["ws_trace"],
@@ -1506,7 +1524,19 @@ class WorkspaceWindow(MainWindow):
         self._mark.update()
         for key, glyph in zip(
             _PANES,
-            ("\ue943", "\ue9d9", "\ue80a", "\ue8b5", "\ue81c", "\ue8fd", "\ue713", "\ue946"),
+            (
+                "\ue943",
+                "\ue9d9",
+                "\ue80a",
+                "\ue8b5",
+                "\ue8f1",
+                "\ue81c",
+                "\ue9d2",
+                "\ue8fd",
+                "\ue713",
+                "\ue946",
+                "\ue897",
+            ),
             strict=True,
         ):
             icon = _rail_icon(glyph, palette["ws_rail_fg"])

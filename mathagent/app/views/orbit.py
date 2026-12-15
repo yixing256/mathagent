@@ -143,8 +143,8 @@ class SkyBand(QWidget):
             p.setPen(QPen(ink, 0.85))
             p.drawPolyline(QPolygonF([point(i / 100, 0.054 * k) for i in range(3, 98)]))
         p.setPen(Qt.PenStyle.NoPen)
-        for k in range(8):
-            center = point(0.115 + k * 0.11)
+        for k in range(11):
+            center = point(0.065 + k * 0.087)
             selected = k == self.index
             if selected:
                 glow = QRadialGradient(center, 16)
