@@ -7,10 +7,11 @@ from pathlib import Path
 import pytest
 from mathagent.app.views.provider_view import saved_connection
 from mathagent.app.workspace_window import WorkspaceWindow
+from mathagent.core.dynamic_types import TimeResponse
 from mathagent.services import providers
 from mathagent.services.model_script import parse_script
 from mathagent.services.review_mcp import available
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QPoint, QSettings
 from PySide6.QtWidgets import QMessageBox
 
 from tests.contract.helpers import FAKE_ENV, FAKE_KEY, transport_sequence
@@ -37,6 +38,29 @@ def capture(window, qtbot, state):
             window.setFixedSize(width, height)
             qtbot.wait(140)
             assert window.grab().save(str(Path(folder) / f"{state}-{width}.png"))
+
+
+def test_run_ball_clears_time_ticks_and_respects_saved_position(review_window, qtbot):
+    w = review_window
+    w._switch_pane("run")
+    capture(w, qtbot, "review-history-empty")
+    series = TimeResponse((0, 10, 20), (0, 0.8, 1), (1.5, 1.1, 1), 1, (), {})
+    w._results_view.set_solution("run-test", series)
+    chart = w._results_view._response_chart
+    ball = w.review.ball
+    for size in ((1920, 1080), (1280, 720)):
+        w.setFixedSize(*size)
+        qtbot.waitUntil(lambda: chart.isVisible() and ball.isVisible())
+        tick_bottom = chart._tracks()[1].bottom() + 7 + chart.fontMetrics().height()
+        assert ball.mapToGlobal(QPoint()).y() > chart.mapToGlobal(QPoint()).y() + tick_bottom
+    capture(w, qtbot, "review-history")
+    ball.click()
+    capture(w, qtbot, "review-history-expanded")
+    saved = QPoint(870, 314)
+    w._settings.setValue("review/ball", saved)
+    w._switch_pane("import")
+    w._switch_pane("run")
+    assert ball.isVisible() and ball.pos() == saved
 
 
 def test_partial_input_expires_proposal(review_window, qtbot, tmp_path):

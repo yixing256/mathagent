@@ -665,6 +665,7 @@ class WorkspaceWindow(MainWindow):
         self._project_name = "未命名工程"
         self._dynamic_job = False
         self._studio_job = False
+        self._submitted_revision: tuple[str, int] | None = None
         self.setWindowTitle("未命名工程 · MathAgent")
         self._project_menu = self.menuBar().addMenu("工程")
         self._project_menu.addAction("新建工程…", lambda: self._choose_project(create=True))
@@ -968,6 +969,7 @@ class WorkspaceWindow(MainWindow):
             self._open_default(lambda: self._submit_script(model, snapshot))
             return
         self._current_run_id = new_id("run")
+        self._submitted_revision = self.docs.revision_key()
         try:
             self._active_task = self._bridge.submit(
                 model,
@@ -1188,6 +1190,7 @@ class WorkspaceWindow(MainWindow):
             self._open_default(self._simulate)
             return
         self._current_run_id = new_id("run")
+        self._submitted_revision = self.docs.revision_key()
         try:
             self._active_task = self._bridge.submit(
                 model,
@@ -1205,22 +1208,28 @@ class WorkspaceWindow(MainWindow):
         self._update_chips()
 
     def _on_result(self, task_id: str, solution: AnySolution) -> None:
+        if isinstance(solution, TimeResponse):
+            if self._task_projects.get(task_id) is not self._store or task_id != self._active_task:
+                return
+            if self._submitted_revision is not None:
+                self.docs.share_response(self._submitted_revision, solution)
+            elif self._studio_job:
+                self._studio.display(solution)
+            else:
+                self._dynamics.display(solution)
+            if not self._studio_job:
+                self._results_view.set_solution(self._current_run_id, solution)
+            self._studio_job = self._dynamic_job = False
+            self._vm.set_status("done", "仿真完成")
+            self._update_chips()
+            return
         if self._studio_job and self._task_projects.get(task_id) is self._store:
             self._studio_job = False
             self._studio.display(solution)
             self._vm.set_status("done", "运行结束")
             self._update_chips()
             return
-        if not isinstance(solution, TimeResponse):
-            super()._on_result(task_id, solution)
-            return
-        if self._task_projects.get(task_id) is not self._store:
-            return
-        self._dynamic_job = False
-        self._results_view.set_solution(self._current_run_id, solution)
-        self._dynamics.display(solution)
-        self._vm.set_status("done", "仿真完成")
-        self._update_chips()
+        super()._on_result(task_id, solution)
 
     def _cancel(self) -> None:
         if self._studio.jobs.cancel():

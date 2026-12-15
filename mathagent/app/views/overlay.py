@@ -454,7 +454,10 @@ class Assistant(QObject):
         self.panel.resize(min(380, width - 24), min(482 if self.candidate else 405, height - 66))
         for widget, key in ((self.ball, "ball"), (self.panel, "panel")):
             x = width - widget.width() - 22
-            y = height - widget.height() - (76 if key == "ball" else 16)
+            # The run footer has room below the final time tick. Other pages
+            # keep their bottom action rows clear. A dragged position wins.
+            above_actions = key == "ball" and self.screen != "run"
+            y = height - widget.height() - (76 if above_actions else 16)
             saved = self.w._settings.value("review/" + key, QPoint(x, y))
             if not isinstance(saved, QPoint):
                 saved = QPoint(x, y)

@@ -138,3 +138,32 @@ def test_undo_trial_preserves_rename_and_later_target(desk):
     assert "# keep this line" in m.source
     assert undo_source("a=1", "a=2", "a=3") is None
     assert undo_source("a=1", "a=2", "broken") is None
+
+
+def test_simulation_follows_the_submitted_revision_only(desk, qtbot, tmp_path):
+    studio, docs = desk._studio, desk.docs
+    studio.create_model("dynamic")
+    first = docs.book.current
+    docs.write(tmp_path / "sync.mathagent")
+    qtbot.waitUntil(lambda: not docs.jobs.is_busy)
+    studio.run(True)
+    qtbot.waitUntil(lambda: len(docs.history) == 1, timeout=20000)
+    desk._switch_pane("dynamics")
+    response = desk._dynamics.response
+    assert response is not None and response is studio.response.response
+    desk._switch_pane("studio")
+    studio.create_model("dynamic")
+    second = docs.book.current
+    assert second.key != first.key
+    desk._switch_pane("dynamics")
+    assert desk._dynamics.response is None
+    desk._dynamics.run.click()
+    qtbot.waitUntil(lambda: len(docs.history) == 2, timeout=20000)
+    desk._switch_pane("studio")
+    assert studio.response.response is desk._dynamics.response is not None
+    docs.select(first.key)
+    assert studio.response.response is response
+    studio.editor.appendPlainText("# new revision")
+    desk._switch_pane("dynamics")
+    assert desk._dynamics.response is None
+    assert len(docs.history) == 2

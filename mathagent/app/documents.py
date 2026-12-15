@@ -25,7 +25,7 @@ from mathagent.app.services_bridge import WorkbenchJobs
 from mathagent.app.views.navigation import Chevron
 from mathagent.core.book import Book, Draft, family
 from mathagent.core.contracts import JsonObject
-from mathagent.core.dynamic_types import DynamicModel
+from mathagent.core.dynamic_types import DynamicModel, TimeResponse
 from mathagent.core.lp_types import Problem
 from mathagent.services.documents import dynamic_source, linear_request, linear_source, undo_source
 from mathagent.services.model_script import parse_script
@@ -45,6 +45,7 @@ class Documents(QObject):
         self.book = Book()
         self.owners: dict[str, str] = {}
         self.bound: dict[str, tuple[str, int]] = {}
+        self.responses: dict[tuple[str, int], TimeResponse] = {}
         self.muted = False
         self.visiting = False
         self.undo: tuple[Draft, Draft] | None = None
@@ -300,6 +301,31 @@ class Documents(QObject):
                 "objective_unit": request.objective_unit,
             }
 
+    def revision_key(self) -> tuple[str, int] | None:
+        m = self.book.current
+        return (m.key, m.revision) if m else None
+
+    def share_response(self, key: tuple[str, int], response: TimeResponse) -> None:
+        # Keep large traces bounded. Historical previews never populate this cache.
+        self.responses.pop(key, None)
+        self.responses[key] = response
+        if len(self.responses) > 4:
+            del self.responses[next(iter(self.responses))]
+        if key != self.revision_key():
+            return
+        for pane in ("studio", "dynamics"):
+            if self.bound.get(pane) == key and pane not in self.incomplete:
+                self._show_response(pane, response)
+
+    def _show_response(self, pane: str, response: TimeResponse) -> None:
+        if pane == "dynamics":
+            self.w._dynamics.display(response)
+        elif pane == "studio":
+            studio = self.w._studio
+            if studio.active is None:
+                studio.active = parse_script(studio.editor.toPlainText())
+            studio.display(response)
+
     def apply_page(self, pane: str) -> None:
         if self.muted or pane not in ("model", "studio", "dynamics"):
             return
@@ -336,6 +362,9 @@ class Documents(QObject):
                     self.w._model_view.set_model_request(linear_request(parsed, m.extra))
             self.bound[pane] = (m.key, m.revision)
             self.owners[pane] = m.key
+            response = self.responses.get((m.key, m.revision))
+            if response is not None and pane not in self.incomplete:
+                self._show_response(pane, response)
         except (ValueError, TypeError) as exc:
             if pane == "dynamics":
                 self.w._dynamics.clear()
@@ -555,6 +584,7 @@ class Documents(QObject):
         self.incomplete.clear()
         self.owners.clear()
         self.bound.clear()
+        self.responses.clear()
         self.history = []
         self.undo = None
         self.stack.clear()
