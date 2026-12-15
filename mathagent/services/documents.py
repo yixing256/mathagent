@@ -1,12 +1,41 @@
 """Adapters for the visual and specialist editors."""
 
 import json
+import re
+import tomllib
 from typing import cast
 
 from mathagent.core.contracts import JsonObject
 from mathagent.core.dynamic_types import DynamicModel
 from mathagent.core.lp_types import Constraint, Problem, Variable
 from mathagent.services.solve_service import SolveRequest
+
+
+def undo_source(before: str, applied: str, current: str) -> str | None:
+    """Revert a trial while preserving unrelated edits, including TOML comments."""
+    if current == applied:
+        return before
+    if before == applied:
+        return current
+    try:
+        old, new, now = (tomllib.loads(s) for s in (before, applied, current))
+        if old.keys() != new.keys() or now.get("kind") != new.get("kind"):
+            return None
+        changed = {key for key in old if old[key] != new[key]}
+        expected = dict(now)
+        for key in changed:
+            if now.get(key) != new[key] or isinstance(old[key], dict):
+                return None
+            expected[key] = old[key]
+            pattern = rf"(?m)^(\s*{re.escape(key)}\s*=\s*)[^#\n]+"
+            value = json.dumps(old[key], ensure_ascii=False, allow_nan=False)
+            replacement = r"\g<1>" + value.replace("\\", "\\\\")
+            current, count = re.subn(pattern, replacement, current)
+            if count != 1:
+                return None
+        return current if tomllib.loads(current) == expected else None
+    except (TypeError, ValueError):
+        return None
 
 
 def fields_source(values: dict[str, object]) -> str:

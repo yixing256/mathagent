@@ -121,6 +121,9 @@ QStackedWidget#paneStack { background: transparent; border: none; }
 #workspaceShell #bodySurface, #workspaceShell QScrollArea, #workspaceShell QScrollArea > QWidget > QWidget { background: @ws_canvas@; }
 #workspaceShell QMenuBar, #workspaceShell QMenu { background: @ws_paper@; color: @ws_ink@; }
 #workspaceShell QMenuBar::item:selected, #workspaceShell QMenu::item:selected { background: @ws_active@; }
+#workspaceShell QToolButton#historyChevron { color: @ws_muted@; background: transparent; border: none; padding: 0; }
+#workspaceShell QToolButton#historyChevron:hover:enabled, #workspaceShell QToolButton#historyChevron:focus { color: @ws_ink@; }
+#workspaceShell QToolButton#historyChevron:pressed { color: @ws_accent@; }
 #workspaceShell #projectRail { background: @ws_rail@; border-right: 1px solid @ws_line@; }
 #workspaceShell #railBrand { font-family: "Segoe UI"; font-size: 16px; font-weight: 600; color: @ws_ink@; }
 #workspaceShell #railTitle, #workspaceShell #sheetHint, #workspaceShell #inspectorKey, #workspaceShell #hint { font-size: @fs_small@; color: @ws_muted@; }
@@ -349,3 +352,19 @@ QStackedWidget#paneStack { background: transparent; border: none; }
 }
 #workspaceShell QTreeWidget::item { padding: 6px; }
 #workspaceShell QTreeWidget::item:selected { color: @ws_accent@; background: @ws_active@; }
+
+#workspaceShell #reviewBall {
+    background: qradialgradient(cx:0.35,cy:0.29,radius:0.8,fx:0.35,fy:0.29,stop:0 @ws_trace@,stop:1 @ws_orbit@);
+    border: 1px solid @ws_accent@; color: @ws_canvas@; border-radius: 22px;
+    font-size: 23px; padding: 0px;
+}
+#workspaceShell #reviewBall:hover { background: @ws_accent@; }
+#workspaceShell #reviewGlass {
+    background: @ws_assistant_surface@; border: 1px solid @ws_trace@;
+    border-radius: 17px;
+}
+#workspaceShell #reviewGlass QLabel, #workspaceShell #reviewTranscript {
+    background: transparent; color: @ws_ink@; border: 0px;
+}
+#workspaceShell #reviewGlass QPushButton { padding: 5px 9px; border-radius: 7px; }
+#workspaceShell #reviewGlass #reviewSend { background: @ws_accent@; color: @ws_canvas@; }

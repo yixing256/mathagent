@@ -12,18 +12,22 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
+    QHBoxLayout,
     QInputDialog,
     QMessageBox,
     QTreeWidget,
     QTreeWidgetItem,
+    QWidget,
 )
 
+from mathagent.app.i18n import zh_CN as T
 from mathagent.app.services_bridge import WorkbenchJobs
+from mathagent.app.views.navigation import Chevron
 from mathagent.core.book import Book, Draft, family
 from mathagent.core.contracts import JsonObject
 from mathagent.core.dynamic_types import DynamicModel
 from mathagent.core.lp_types import Problem
-from mathagent.services.documents import dynamic_source, linear_request, linear_source
+from mathagent.services.documents import dynamic_source, linear_request, linear_source, undo_source
 from mathagent.services.model_script import parse_script
 from mathagent.services.project_file import ProjectFile
 
@@ -43,7 +47,9 @@ class Documents(QObject):
         self.bound: dict[str, tuple[str, int]] = {}
         self.muted = False
         self.visiting = False
-        self.undo: Draft | None = None
+        self.undo: tuple[Draft, Draft] | None = None
+        self.edit_serial = 0
+        self.incomplete: set[str] = set()
         self.dirty = False
         self.jobs = WorkbenchJobs(self)
         self.jobs.failed.connect(self.error)
@@ -73,14 +79,20 @@ class Documents(QObject):
         self.tree.itemClicked.connect(self.tree_click)
         self.tree.itemDoubleClicked.connect(self.tree_rename)
         self.tree.setAccessibleName("按模型查看历史运行")
+        self.tree.setUniformRowHeights(True)
+        self.tree.setExpandsOnDoubleClick(False)
+        self.nodes: dict[str, QTreeWidgetItem] = {}
         self.tree_job = WorkbenchJobs(self)
         self.tree_job.failed.connect(self.error)
         self.stack: list[Location] = []
         self.index = -1
         bar = window.menuBar()
-        start = bar.actions()[0]
-        self.back = QAction("←", bar)
-        self.forward = QAction("→", bar)
+        controls = QWidget(bar)
+        row = QHBoxLayout(controls)
+        row.setContentsMargins(5, 0, 5, 0)
+        row.setSpacing(4)
+        self.back = QAction("后退", window)
+        self.forward = QAction("前进", window)
         for a, key, label, step in [
             (self.back, "Alt+Left", "后退", -1),
             (self.forward, "Alt+Right", "前进", 1),
@@ -89,7 +101,12 @@ class Documents(QObject):
             a.setToolTip(label + "    " + key)
             a.setStatusTip(label + "    " + key)
             a.triggered.connect(lambda checked=False, k=step: self.travel(k))
-            bar.insertAction(start, a)
+            window.addAction(a)
+            button = Chevron(forward=step > 0)
+            button.setDefaultAction(a)
+            button.setAccessibleName(label)
+            row.addWidget(button)
+        bar.setCornerWidget(controls, Qt.Corner.TopLeftCorner)
         self.record()
         studio = window._studio
         studio.pages.currentChanged.connect(self.page_changed)
@@ -114,6 +131,7 @@ class Documents(QObject):
         self.w._stack.setEnabled(not busy)
         self.w._project_menu.setEnabled(not busy)
         self.picker.setEnabled(not busy)
+        self.buttons()
         if busy:
             self.w._status_message("正在处理工程…")
 
@@ -123,6 +141,10 @@ class Documents(QObject):
             for m in self.book.models:
                 self.picker.addItem(m.name, m.key)
             self.picker.setCurrentIndex(self.picker.findData(self.book.active))
+        self.sync_title()
+        if hasattr(self.w, "review"):
+            self.w.review.sync()
+        self.nodes.clear()
         self.tree.clear()
         groups = {}
         for m in self.book.models:
@@ -135,8 +157,23 @@ class Documents(QObject):
             parent = groups[key]
             node = QTreeWidgetItem(parent, [f"运行 {parent.childCount()+1:02}    {stamp[11:19]}"])
             node.setData(0, Qt.ItemDataRole.UserRole, (key, rid))
+            self.nodes[rid] = node
         if self.book.active in groups:
             groups[self.book.active].setExpanded(True)
+        self.highlight_run(self.w._results_view.selected_run_id or "")
+
+    def highlight_run(self, rid: str) -> None:
+        node = self.nodes.get(rid)
+        if node is None:
+            return
+        parent = node.parent()
+        parent.setExpanded(True)
+        self.tree.setCurrentItem(node)
+        caption = self.w._results_view.preview_caption
+        caption.setTextFormat(Qt.TextFormat.PlainText)
+        caption.setText(f"只读预览   ·   {parent.text(0)}   /   {node.text(0)}")
+        caption.setToolTip(caption.text())
+        caption.show()
 
     def reload_history(self) -> None:
         store = self.w._store
@@ -158,7 +195,7 @@ class Documents(QObject):
         if pair and pair[1]:
             self.preview(pair[1])
         elif pair:
-            self.picker.setToolTip(item.text(0))
+            item.setExpanded(not item.isExpanded())
 
     def tree_rename(self, item: QTreeWidgetItem) -> None:
         if item.parent() is None:
@@ -179,6 +216,8 @@ class Documents(QObject):
         self.w._project_label.setText(self.w._project_name + "  •")
 
     def replace_source(self, source: str, pane: str, kind: str = "", *, new: bool = False) -> Draft:
+        self.edit_serial += 1
+        self.incomplete.discard(pane)
         current = self.book.current
         if new or current is None or (kind and family(current.source) != kind):
             current = self.book.add(source, kind)
@@ -191,10 +230,28 @@ class Documents(QObject):
         self.mark()
         return current
 
-    def open_source(self, source: str) -> None:
+    def open_source(self, source: str, name: str = "") -> None:
         if not self.muted:
-            self.replace_source(source, "studio", new=True)
+            model = self.replace_source(source, "studio", new=True)
+            if name.strip():
+                used = {m.name.casefold() for m in self.book.models if m is not model}
+                base = name.strip()[:80]
+                label, n = base, 1
+                while label.casefold() in used:
+                    n += 1
+                    suffix = f" ({n})"
+                    label = base[: 80 - len(suffix)] + suffix
+                self.book.rename(model.key, label)
+                self.refresh()
+            self.sync_title()
             QTimer.singleShot(0, self.record)
+
+    def sync_title(self) -> None:
+        m, studio = self.book.current, self.w._studio
+        if m and self.owners.get("studio") == m.key and studio._name != m.name:
+            studio._name = m.name
+            studio.title.setText(m.name)
+            studio.title.setToolTip(m.name)
 
     def edited(self) -> None:
         studio = self.w._studio
@@ -219,7 +276,10 @@ class Documents(QObject):
             return
         try:
             model = self.w._dynamics.current_model()
-        except ValueError:
+        except (ValueError, OverflowError):
+            self.incomplete.add("dynamics")
+            self.edit_serial += 1
+            self.mark()
             return
         self.replace_source(dynamic_source(model), "dynamics", "dynamic")
 
@@ -227,6 +287,11 @@ class Documents(QObject):
         if self.muted or self.w._vm.pane != "model" or not self.w._model_view.model_shape[0]:
             return
         request, _ = self.w._model_view.to_request()
+        if not request:
+            self.incomplete.add("model")
+            self.edit_serial += 1
+            self.mark()
+            return
         if request:
             entry = self.replace_source(linear_source(request), "model", "linear")
             entry.extra = {
@@ -255,6 +320,8 @@ class Documents(QObject):
                 self.refresh()
             else:
                 return
+        if m and pane in self.incomplete and self.owners.get(pane) != m.key:
+            self.incomplete.discard(pane)
         if m is None or self.bound.get(pane) == (m.key, m.revision):
             return
         self.muted = True
@@ -314,16 +381,53 @@ class Documents(QObject):
             self.mark()
             self.select(duplicate.key)
 
+    def can_trial(self) -> bool:
+        return bool(
+            self.book.current
+            and not self.incomplete
+            and not self.jobs.is_busy
+            and not self.w._bridge.is_busy
+            and not self.w._studio.jobs.is_busy
+        )
+
+    def remember_change(self, before: Draft, current: Draft) -> None:
+        self.undo = before, replace(current)
+        self.edit_serial += 1
+
+    def apply_trial(self, source: str) -> None:
+        m = self.book.current
+        if m is None or not self.can_trial():
+            return
+        before = replace(m)
+        m.edit(source)
+        self.remember_change(before, m)
+        self.mark()
+        self.select(m.key)
+
     def rollback(self) -> None:
-        if self.undo and self.book.active == self.undo.key:
-            m = self.undo
-            m.revision = (
-                max(m.revision, next(x.revision for x in self.book.models if x.key == m.key)) + 1
+        m = self.book.current
+        if not self.undo or not m or self.undo[0].key != m.key:
+            return
+        before, applied = self.undo
+        source = undo_source(before.source, applied.source, m.source)
+        if (
+            source is None
+            or self.incomplete
+            or any(
+                getattr(m, k) != getattr(applied, k)
+                for k in ("dataset", "version", "mapping", "extra", "origin")
             )
-            self.book.models = [m if x.key == m.key else x for x in self.book.models]
-            self.undo = None
-            self.mark()
-            self.select(m.key)
+        ):
+            self.error(T.UNDO_CONFLICT)
+            return
+        m.source = source
+        m.revision += 1
+        m.dataset, m.version, m.mapping = before.dataset, before.version, before.mapping
+        m.extra, m.origin = before.extra, before.origin
+        self.undo = None
+        self.edit_serial += 1
+        self.mark()
+        self.select(m.key)
 
     def restore(self, snap: JsonObject, rid: str) -> bool:
         m = next((m for m in self.book.models if m.key == snap.get("model_id")), None)
@@ -339,7 +443,7 @@ class Documents(QObject):
             != QMessageBox.StandardButton.Yes
         ):
             return True
-        self.undo = replace(m)
+        before = replace(m)
         m.edit(source)
         m.origin = rid
         m.extra = cast(JsonObject, snap.get("extra") or {})
@@ -347,6 +451,7 @@ class Documents(QObject):
         m.dataset = str(snap.get("dataset") or "")
         m.version = int(str(snap.get("data_version") or 0))
         m.mapping = cast(dict[str, str], snap.get("mapping") or {})
+        self.remember_change(before, m)
         self.mark()
         self.select(m.key)
         return True
@@ -369,8 +474,9 @@ class Documents(QObject):
         self.buttons()
 
     def buttons(self) -> None:
-        self.back.setEnabled(self.index > 0)
-        self.forward.setEnabled(self.index + 1 < len(self.stack))
+        enabled = not self.jobs.is_busy
+        self.back.setEnabled(enabled and self.index > 0)
+        self.forward.setEnabled(enabled and self.index + 1 < len(self.stack))
 
     def travel(self, delta: int) -> None:
         if not 0 <= self.index + delta < len(self.stack):
@@ -381,6 +487,7 @@ class Documents(QObject):
         pane, page, key, rid = self.stack[self.index]
         self.visiting = True
         try:
+            self.book.pane = pane
             if key:
                 self.select(key, False)
             else:
@@ -400,27 +507,30 @@ class Documents(QObject):
             self.visiting = False
             self.buttons()
 
-    def keep(self) -> bool:
+    def keep(self, resume: Callable[[], None] | None = None) -> bool:
+        self.w._studio._flush_edit()
+        if not self.w.data_view.ready(resume):
+            return False
         if self.jobs.is_busy or self.w._bridge.is_busy:
             self.error("请等待当前任务完成，或先取消任务。")
             return False
-        if not self.dirty:
+        if not self.dirty and not self.w.data_view.modified:
             return True
         answer = QMessageBox.question(
             self.w,
             "工程尚未保存",
-            "保存当前工程的修改？",
+            T.SAVE_PROJECT_HINT,
             QMessageBox.StandardButton.Save
             | QMessageBox.StandardButton.Discard
             | QMessageBox.StandardButton.Cancel,
         )
         if answer == QMessageBox.StandardButton.Save:
-            self.save()
+            self.save(resume=resume)
             return False
         return answer == QMessageBox.StandardButton.Discard
 
     def choose(self, create: bool) -> None:
-        if not self.keep():
+        if not self.keep(lambda: self.choose(create)):
             return
         picker = QFileDialog.getSaveFileName if create else QFileDialog.getOpenFileName
         name = picker(self.w, "新建工程" if create else "打开工程", "", FILTER)[0]
@@ -441,6 +551,8 @@ class Documents(QObject):
         store, book = pair
         self.muted = True
         self.book = book
+        self.edit_serial += 1
+        self.incomplete.clear()
         self.owners.clear()
         self.bound.clear()
         self.history = []
@@ -460,8 +572,6 @@ class Documents(QObject):
         self.dirty = False
         self.w._project_label.setText(self.w._project_name)
         self.w._status_message("工程已就绪")
-        if isinstance(self.w._store, ProjectFile):
-            self.w._store.workspace = self.book
 
     def save_as(self) -> None:
         self.save(True)
@@ -479,24 +589,31 @@ class Documents(QObject):
         self.write(path, resume)
 
     def write(self, path: Path | None, resume: Callable[[], None] | None = None) -> None:
+        self.w._studio._flush_edit()
+        if not self.w.data_view.prepare_save(lambda: self.write(path, resume)):
+            return
+        if self.incomplete:
+            self.error(T.INVALID_DRAFT)
+            return
         store = self.w._store
-        book = self.book
+        book = self.book.freeze()
 
         def save(stop: Callable[[], bool]) -> tuple[ProjectFile, int]:
             if path:
-                target = (
-                    store.copy_to(path) if isinstance(store, ProjectFile) else ProjectFile.new(path)
+                target = ProjectFile.save_as(
+                    path, book, store if isinstance(store, ProjectFile) else None
                 )
             elif isinstance(store, ProjectFile):
                 target = store
+                target.save_book(book)
             else:
                 raise ValueError("请先保存工程")
-            target.save_book(book)
             return target, len(target.run_ids)
 
         def done(pair: tuple[ProjectFile, int]) -> None:
             target, count = pair
             if store is not target:
+                self.w.review.rebind(target.identity)
                 self.w._use_project(target, target.directory.stem, count, clear_editor=False)
             self.clean()
             if resume:
@@ -510,12 +627,34 @@ class Documents(QObject):
         )
         from datetime import datetime
 
-        self.write(
-            root / "projects" / datetime.now().strftime("实验 %Y%m%d-%H%M%S-%f.mathagent"), resume
-        )
+        path = root / "projects" / datetime.now().strftime("实验 %Y%m%d-%H%M%S-%f.mathagent")
+
+        def opened(target: ProjectFile) -> None:
+            self.w.review.rebind(target.identity)
+            self.w._use_project(target, target.directory.stem, 0, clear_editor=False)
+            if self.dirty:
+                self.mark()
+            resume()
+
+        self.jobs.start(lambda _: ProjectFile.new(path), opened)
 
     def snapshot(self, raw: JsonObject) -> JsonObject:
         m = self.book.current
         if not m:
             return raw
-        return {**raw, **m.snapshot()}
+        if isinstance(self.w._store, ProjectFile):
+            raw = {
+                k: v
+                for k, v in raw.items()
+                if k
+                not in (
+                    "sentence",
+                    "prompt",
+                    "messages",
+                    "thought",
+                    "reasoning",
+                    "conversation",
+                    "question",
+                )
+            }
+        return self.book.run_snapshot(raw)

@@ -9,6 +9,9 @@ from __future__ import annotations
 from typing import Final
 
 APP_TITLE: Final[str] = "MathAgent 数字建模工作台"
+UNDO_CONFLICT: Final[str] = "这些参数已再次修改，已保留当前值。可在运行记录中查看原参数。"
+INVALID_DRAFT: Final[str] = "当前参数不完整，请先更正，或选择不保存以放弃修改。"
+SAVE_PROJECT_HINT: Final[str] = "保存工程和草稿修改？选择不保存仍会保留正式运行及当时的输入。"
 APP_SUBTITLE: Final[str] = "模型编辑 · 本地求解 · 结果诊断"
 WINDOW_TITLE: Final[str] = "MathAgent 数字建模工作台"
 

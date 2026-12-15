@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import Callable
-from typing import cast
+from typing import ClassVar, cast
 
 from mathagent.core.contracts import JsonObject, JsonValue
 from mathagent.services.control_skills import SKILLS, Skill, build_control
@@ -39,6 +39,18 @@ class ModelServer:
         self.initialized = False
         self.ready = False
 
+    info: ClassVar[JsonObject] = dict(_INFO)
+
+    def catalog(self) -> list[JsonObject]:
+        return [*(_tool(skill) for skill in SKILLS.values()), SAMPLE_TOOL]
+
+    def execute(self, name: str, args: JsonObject) -> str:
+        return (
+            build_fit(dict(args), self.stop)
+            if name == "fit_samples"
+            else build_control(SKILLS[name], dict(args))
+        )
+
     def handle(self, request: object) -> JsonObject | None:
         if (
             not isinstance(request, dict)
@@ -69,28 +81,24 @@ class ModelServer:
             result = {
                 "protocolVersion": _VERSION,
                 "capabilities": {"tools": {}},
-                "serverInfo": dict(_INFO),
+                "serverInfo": self.info,
             }
         elif method == "ping":
             result = {}
         elif not self.ready:
             return _error(uid, -32002, "Server not initialized")
         elif method == "tools/list":
-            result = {"tools": [*(_tool(skill) for skill in SKILLS.values()), SAMPLE_TOOL]}
+            result = {"tools": [*self.catalog()]}
         elif method == "tools/call":
             name, args = params.get("name"), params.get("arguments", {})
             if (
                 not isinstance(name, str)
-                or (name not in SKILLS and name != "fit_samples")
+                or not any(item["name"] == name for item in self.catalog())
                 or not isinstance(args, dict)
             ):
                 return _error(uid, -32602, "Unknown tool or invalid arguments")
             try:
-                text = (
-                    build_fit(args, self.stop)
-                    if name == "fit_samples"
-                    else build_control(SKILLS[name], args)
-                )
+                text = self.execute(name, args)
                 failed = False
             except ValueError as error:
                 text = str(error)
@@ -110,6 +118,9 @@ class ModelTools:
 
     def __init__(self, stop: Callable[[], bool] | None = None) -> None:
         self.server = ModelServer(stop)
+        self.connect()
+
+    def connect(self) -> None:
         self.seq = 0
         info = self._request(
             "initialize",
@@ -125,7 +136,7 @@ class ModelTools:
         reply = self.server.handle(
             {"jsonrpc": "2.0", "id": self.seq, "method": method, "params": params}
         )
-        if not reply or not isinstance(reply.get("result"), dict):
+        if not reply or reply.get("id") != self.seq or not isinstance(reply.get("result"), dict):
             raise ValueError("建模工具或参数无效，请检查技能名称和参数")
         return cast(JsonObject, reply["result"])
 

@@ -18,6 +18,7 @@ from .contracts import (
     Message,
     ToolSpec,
     Usage,
+    check_tools,
 )
 from .errors import LLMError, LLMErrorCode
 from .profiles import ProviderProfile, capabilities_for
@@ -67,13 +68,31 @@ def build_payload(
     stream: bool = True,
     extra: Mapping[str, object] | None = None,
 ) -> dict[str, Any]:
+    check_tools(request.messages)
     model = (request.model or profile.default_model).strip()
     caps = capabilities_for(profile, model)
     messages: list[dict[str, Any]] = []
     if request.system:
         messages.append({"role": "system", "content": request.system})
     for message in request.messages:
-        messages.append({"role": message.role, "content": _content_of(message)})
+        entry = {"role": message.role, "content": _content_of(message)}
+        if message.calls:
+            entry["tool_calls"] = [
+                {
+                    "type": "function",
+                    "id": call.id,
+                    "function": {
+                        "name": call.name,
+                        "arguments": json.dumps(
+                            call.arguments, ensure_ascii=False, allow_nan=False
+                        ),
+                    },
+                }
+                for call in message.calls
+            ]
+        if message.reply_to:
+            entry["tool_call_id"] = message.reply_to
+        messages.append(entry)
 
     payload: dict[str, Any] = {
         "model": model,

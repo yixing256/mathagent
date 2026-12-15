@@ -76,7 +76,9 @@ class Studio(QWidget):
     history = Signal()
     drawerChanged = Signal(bool)
     cancelAssistant = Signal()
-    documentLoaded = Signal(str)
+    documentLoaded = Signal(str, str)
+    messageAdded = Signal(str, str)
+    chatReset = Signal()
     loading = False
 
     def __init__(self, settings: QSettings) -> None:
@@ -313,6 +315,8 @@ class Studio(QWidget):
         header.addWidget(label("建模助手", "sheetHeading"))
         header.addStretch()
         self.clear_chat = button("新对话", self._clear_chat)
+        self.past_chat = button("历史", lambda: None)
+        header.addWidget(self.past_chat)
         header.addWidget(self.clear_chat)
         header.addWidget(button("收起", self.toggle.click))
         layout.addLayout(header)
@@ -453,11 +457,13 @@ class Studio(QWidget):
         self.chat.hide()
         self.prompt.clear()
         self.welcome.show()
+        self.chatReset.emit()
         self._followup = self._last_request = ""
         self.attach.setChecked(False)
         self.feedback.setText(T.ASSISTANT_HINT)
 
     def _message(self, sender: str, text: str) -> None:
+        self.messageAdded.emit(sender, text)
         self.welcome.hide()
         self.chat.show()
         cursor = self.chat.textCursor()
@@ -543,6 +549,7 @@ class Studio(QWidget):
             self.revert,
             self.provider,
             self.clear_chat,
+            self.past_chat,
             self.control_form,
             self.sample_form,
             self.paste_samples,
@@ -658,7 +665,9 @@ class Studio(QWidget):
         if widget and self.builder.isAncestorOf(widget):
             widget.clearFocus()
 
-    def load(self, source: str, name: str, snapshot: JsonObject | None = None) -> None:
+    def load(
+        self, source: str, name: str, snapshot: JsonObject | None = None, *, named: bool = False
+    ) -> None:
         self._previous = None
         self.revert.hide()
         self.loading = True
@@ -666,7 +675,9 @@ class Studio(QWidget):
         self.builder.reset_history()
         self._page(self.editor)
         self._followup = ""
-        self.editor.replace_text(source)
+        # A model owns its own undo history. Never make the previous document
+        # the first Ctrl+Z operation of the newly loaded model.
+        self.editor.setPlainText(source)
         self.active = None
         self.inspector.hide()
         self.title.setText(name)
@@ -682,7 +693,7 @@ class Studio(QWidget):
         self.editor.setFocus()
         self._cursor()
         self.loading = False
-        self.documentLoaded.emit(source)
+        self.documentLoaded.emit(source, name if named else "")
         self.log("已载入文档   ·   Ctrl+Enter 运行，Ctrl+Z 撤销。")
 
     def reset(self) -> None:
@@ -777,7 +788,7 @@ class Studio(QWidget):
             return file.read_text(encoding="utf-8-sig")
 
         def opened(text: str) -> None:
-            self.load(text, file.stem if template else file.name)
+            self.load(text, file.stem if template else file.name, named=True)
             if template:
                 self._show_builder()
 

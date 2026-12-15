@@ -68,6 +68,7 @@ from mathagent.app.views.dynamics_view import DynamicsView
 from mathagent.app.views.library import Compare, Library
 from mathagent.app.views.model_view import ModelView
 from mathagent.app.views.orbit import Orbit, SkyBand
+from mathagent.app.views.overlay import Assistant
 from mathagent.app.views.provider_view import ModelPicker, ProviderPanel, saved_connection
 from mathagent.app.views.results_view import ResultsView
 from mathagent.app.views.studio import Studio
@@ -782,6 +783,10 @@ class WorkspaceWindow(MainWindow):
         self._results_view._explain.setText("询问助手")
         self._run_split.insertWidget(0, self.docs.tree)
         self._run_split.setStretchFactor(1, 1)
+        self.review: Assistant = Assistant(self)
+        self.compare.b.currentIndexChanged.connect(
+            lambda: self.review.sync() if self._vm.pane == "compare" else None
+        )
 
     def _tool_rail(self) -> QFrame:
         rail = QFrame()
@@ -931,6 +936,8 @@ class WorkspaceWindow(MainWindow):
 
     def _use_connection(self, connection: Connection) -> None:
         self._studio.set_connection(connection)
+        if hasattr(self, "review"):
+            self.review.sync()
         self._ai_view.connection = connection
         model = connection.model or connection.profile.default_model
         self._model_button.setText(
@@ -1028,7 +1035,7 @@ class WorkspaceWindow(MainWindow):
         self._results_view.enable_navigation()
         self._ai_view.history.show()
         self._ai_view._send.setToolTip("发送当前消息    Ctrl+Enter")
-        self._results_view.explainRequested.connect(lambda: self._switch_pane("ai"))
+        self._results_view.explainRequested.connect(self._ask_review)
         self._results_view.buildRequested.connect(lambda: self._switch_pane("studio"))
         self._ai_view.historyRequested.connect(lambda: self._switch_pane("run"))
         self._motion.toggled.connect(self._set_motion)
@@ -1072,6 +1079,12 @@ class WorkspaceWindow(MainWindow):
         run.triggered.connect(self._run_current)
         self.addAction(run)
 
+    def _ask_review(self) -> None:
+        if self._store is not None and not isinstance(self._store, ProjectFile):
+            self._switch_pane("ai")
+        elif not self.review.expanded:
+            self.review.toggle()
+
     def _run_current(self) -> None:
         if self._vm.pane == "studio":
             if self._studio.control_form.isVisible():
@@ -1099,17 +1112,18 @@ class WorkspaceWindow(MainWindow):
             self._chip_model.setText(self._dynamics.revision.text())
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        def resume_close() -> None:
+            self.close()
+
         if self.docs.jobs.is_busy:
             event.ignore()
             return
-        if (
-            self.docs.dirty
-            and (self._store is None or isinstance(self._store, ProjectFile))
-            and not self._bridge.is_busy
-            and not self.docs.keep()
+        if (self._store is None or isinstance(self._store, ProjectFile)) and not self.docs.keep(
+            resume_close
         ):
             event.ignore()
             return
+        self.review.cancel()
         self.data_view.jobs.cancel()
         self.data_view.stats.cancel()
         self._studio.jobs.cancel()
@@ -1377,6 +1391,10 @@ class WorkspaceWindow(MainWindow):
         super()._selected(run_id)
         if run_id and hasattr(self, "docs") and self._vm.pane == "run":
             self.docs.record()
+        if run_id and hasattr(self, "docs"):
+            self.docs.highlight_run(run_id)
+        if hasattr(self, "review"):
+            self.review.sync()
         self._restore_button.setVisible(self._vm.pane == "run" and bool(run_id))
         self._restore_button.setEnabled(
             bool(run_id) and not self._jobs.is_busy and not self._bridge.is_busy
@@ -1458,6 +1476,8 @@ class WorkspaceWindow(MainWindow):
                 self.data_view.refresh()
             if name == "compare":
                 self.compare.refresh()
+        if hasattr(self, "review"):
+            self.review.sync()
 
     def _snapshot(self, raw: JsonObject) -> JsonObject:
         return self.docs.snapshot(raw)
@@ -1475,12 +1495,15 @@ class WorkspaceWindow(MainWindow):
     def _use_project(
         self, store: ProjectStore, name: str, run_count: int, *, clear_editor: bool = True
     ) -> None:
+        self._results_view.use_run_tree(isinstance(store, ProjectFile))
         super()._use_project(store, name, run_count, clear_editor=clear_editor)
         if clear_editor:
             self._dynamics.clear()
             self._studio.reset()
             self.data_view.reset()
         self._project_name = name
+        if hasattr(self, "review"):
+            self.review.sync()
         self._project_menu.setTitle("工程")
         self.setWindowTitle(f"{name} · MathAgent")
         self._project_label.setToolTip(name)

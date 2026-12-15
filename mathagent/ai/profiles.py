@@ -34,6 +34,8 @@ class ProviderProfile:
     capabilities: Capabilities = field(default_factory=Capabilities)
     # 模型实测表：前缀小写 -> 该模型的能力；命中就覆盖协议默认
     model_capabilities: Mapping[str, Capabilities] = field(default_factory=dict)
+    # Runtime checks are exact and scoped by the connection, never a model prefix.
+    tested_tools: str = ""
 
 
 def _caps(profile: str, **values: Capability) -> Capabilities:
@@ -177,6 +179,13 @@ def _prefix_hit(wanted: str, prefix: str) -> bool:
 
 def capabilities_for(profile: ProviderProfile, model: str) -> Capabilities:
     """按最长前缀匹配模型实测表；没命中就退回协议默认（保守）。"""
+    base = _model_capabilities(profile, model)
+    if profile.tested_tools and profile.tested_tools == model.strip():
+        return Capabilities({**base, "tools": Capability.SUPPORTED}, profile.name)
+    return base
+
+
+def _model_capabilities(profile: ProviderProfile, model: str) -> Capabilities:
     wanted = (model or "").strip().lower()
     # Only the measured switch, not tools/usage, carries over to this preset.
     if profile.name == "deepseek" and profile.protocol == "openai" and wanted == "deepseek-flash":

@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from mathagent.app.i18n import zh_CN as T
 from mathagent.app.services_bridge import WorkbenchJobs
+from mathagent.app.views.navigation import Chevron
 from mathagent.app.views.widgets import set_property
 from mathagent.services.providers import (
     LEGACY,
@@ -51,12 +52,14 @@ def saved_connection(settings: QSettings, name: str = "") -> Connection:
             return Connection("deepseek")
     elif name not in LEGACY and name.removesuffix("-anthropic") not in PRESETS:
         return Connection("deepseek")
+    checks = settings.value(prefix + "toolChecks", [])
     return Connection(
         name,
         str(settings.value(prefix + "address", "")),
         str(settings.value(prefix + "model", "")),
         title,
         protocol,
+        tuple(x for x in checks if isinstance(x, str)) if isinstance(checks, list) else (),
     )
 
 
@@ -136,10 +139,9 @@ class ProviderPanel(QFrame):
         heading = QLabel("模型与供应商")
         heading.setObjectName("startHeading")
         top = QHBoxLayout()
-        self.cancel = QPushButton("←")
+        self.cancel = Chevron()
         self.cancel.setAccessibleName("返回上一页")
         self.cancel.setToolTip("返回上一页    Alt+Left")
-        self.cancel.setFixedWidth(36)
         top.addWidget(self.cancel)
         top.addWidget(heading)
         top.addStretch()
@@ -234,18 +236,43 @@ class ProviderPanel(QFrame):
         actions = QHBoxLayout()
         self.test = QPushButton("测试连接")
         self.test.setToolTip("向当前地址发送一次简短请求，检查模型是否可用")
+        self.probe = QPushButton("检测工具调用")
+        self.probe.setToolTip(
+            "向所选模型发送两次简短测试，不含工程数据。通过后保存以启用分析工具。"
+        )
+        self.stop = QPushButton("停止检测")
+        self.stop.hide()
         self.save = QPushButton("保存并启用")
         self.save.setObjectName("focalAction")
         self.cancel.clicked.connect(self.dismissed.emit)
         self.test.clicked.connect(lambda: self._submit(True))
+        self.probe.clicked.connect(lambda: self._submit(True, check_tools=True))
+        self.stop.clicked.connect(self._cancel_test)
         self.save.clicked.connect(lambda: self._submit(False))
         actions.addWidget(self.test)
+        actions.addWidget(self.probe)
+        actions.addWidget(self.stop)
         actions.addStretch()
         actions.addWidget(self.save)
         layout.addLayout(actions)
         layout.addStretch()
         self.listing.currentRowChanged.connect(self._select)
+        self.model.currentTextChanged.connect(self._check_status)
+        self.address.textChanged.connect(self._check_status)
         self._requested: Connection | None = None
+
+    def _check_status(self) -> None:
+        selected = replace(
+            self.connection,
+            address=self.address.text().strip().rstrip("/"),
+            model=self.model.currentText().strip(),
+        )
+        passed = selected.tool_check_id in selected.tool_checks
+        self.probe.setText("工具已验证 · 重测" if passed else "检测工具调用")
+
+    def _cancel_test(self) -> None:
+        if self.jobs.cancel():
+            self.feedback.setText("已停止检测")
 
     def _filter(self, text: str) -> None:
         needle = text.strip().casefold()
@@ -298,6 +325,7 @@ class ProviderPanel(QFrame):
             return
         if self.connection.custom_protocol:
             self.connection = replace(self.connection, custom_protocol=protocol)
+            self._check_status()
             self._configured_address = ""
             self._key_hint()
             self._hint()
@@ -377,6 +405,7 @@ class ProviderPanel(QFrame):
     def _busy(self, busy: bool) -> None:
         for field in (
             self.test,
+            self.probe,
             self.save,
             self.model,
             self.address,
@@ -390,13 +419,14 @@ class ProviderPanel(QFrame):
         for action in self.choices.values():
             action.setEnabled(not busy and self.connection.name not in LEGACY)
         if not busy:
+            self.stop.hide()
             self.key.setEnabled(not self._environment_key)
 
     def _error(self, message: str) -> None:
         set_property(self.feedback, "state", "bad")
         self.feedback.setText(message)
 
-    def _submit(self, test: bool) -> None:
+    def _submit(self, test: bool, *, check_tools: bool = False) -> None:
         title = self.name.text().strip()
         if self.connection.custom_protocol and not title:
             self._error("请填写供应商名称")
@@ -416,13 +446,26 @@ class ProviderPanel(QFrame):
         )
         secret = self.key.text().strip()
         set_property(self.feedback, "state", "")
-        self.feedback.setText("正在测试连接…" if test else "正在保存…")
+        if check_tools:
+            self.feedback.setText("正在检测工具调用和结果回传，不发送工程数据…")
+        else:
+            self.feedback.setText("正在测试连接…" if test else "正在保存…")
+
+        def tested(result: Connection) -> None:
+            if check_tools:
+                self.connection = result
+                self._check_status()
+                self.feedback.setText("工具调用和结果回传均已验证，保存并启用后生效。")
+            else:
+                self.feedback.setText("连接成功 · 已收到模型回复")
+
         self.jobs.start(
-            lambda stop: configure_provider(connection, secret, test, stop),
-            (lambda _: self.feedback.setText("连接成功 · 已收到模型回复"))
-            if test
-            else self.activate,
+            lambda stop: configure_provider(
+                connection, secret, test, stop, check_tools=check_tools
+            ),
+            tested if test else self.activate,
         )
+        self.stop.setVisible(test)
 
     def activate(self, connection: Connection) -> None:
         self.key.clear()
@@ -436,6 +479,7 @@ class ProviderPanel(QFrame):
         self.settings.setValue(prefix + "models", recent[:30])
         self.settings.setValue(prefix + "model", connection.model)
         self.settings.setValue(prefix + "address", connection.address)
+        self.settings.setValue(prefix + "toolChecks", list(connection.tool_checks))
         self.settings.setValue("providers/active", connection.name)
         self.settings.sync()
         if self.settings.status() != QSettings.Status.NoError:

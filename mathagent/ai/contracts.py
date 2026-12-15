@@ -43,10 +43,39 @@ class Attachment:
 
 
 @dataclass(frozen=True)
+class Call:
+    id: str
+    name: str
+    arguments: dict[str, Any]
+
+
+@dataclass(frozen=True)
 class Message:
     role: str  # user / assistant / system
     text: str = ""
     attachments: tuple[Attachment, ...] = ()
+    calls: tuple[Call, ...] = ()
+    reply_to: str = ""
+
+
+def check_tools(messages: tuple[Message, ...]) -> None:
+    pending: set[str] = set()
+    seen: set[str] = set()
+    for message in messages:
+        if message.role == "tool" or message.reply_to:
+            if message.role != "tool" or message.reply_to not in pending or message.calls:
+                raise ValueError("工具响应编号不匹配")
+            pending.remove(message.reply_to)
+            continue
+        if pending:
+            raise ValueError("工具响应不完整")
+        for call in message.calls:
+            if not call.id or call.id in seen or not call.name or message.role != "assistant":
+                raise ValueError("重复或非法工具编号")
+            pending.add(call.id)
+            seen.add(call.id)
+    if pending:
+        raise ValueError("缺少工具响应")
 
 
 @dataclass(frozen=True)

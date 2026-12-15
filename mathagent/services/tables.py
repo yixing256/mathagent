@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 from openpyxl import load_workbook  # type: ignore[import-untyped]  # wheel lacks stubs
 from openpyxl.utils.cell import range_boundaries  # type: ignore[import-untyped]  # no stubs
@@ -39,12 +39,15 @@ class Options:
 
 def members(path: Path) -> list[str]:
     if path.suffix.lower() == ".xlsx":
-        with ZipFile(path) as archive:
-            if sum(f.file_size for f in archive.infolist()) > 512 * 1024**2:
-                raise ValueError("工作簿解压后超过 512 MiB，请拆分工作表")
-        wb = load_workbook(path, read_only=True, data_only=True, keep_links=False)
         try:
-            return list(wb.sheetnames)
+            with ZipFile(path) as archive:
+                if sum(f.file_size for f in archive.infolist()) > 512 * 1024**2:
+                    raise ValueError("工作簿解压后超过 512 MiB，请拆分工作表")
+            wb = load_workbook(path, read_only=True, data_only=True, keep_links=False)
+        except (BadZipFile, KeyError) as exc:
+            raise ValueError("工作簿损坏或已加密，请另存为可读取的 XLSX") from exc
+        try:
+            return [sheet.title for sheet in wb.worksheets]
         finally:
             wb.close()
     if path.suffix.lower() == ".mat":
@@ -69,6 +72,8 @@ def members(path: Path) -> list[str]:
             ]
         except NotImplementedError as exc:
             raise ValueError("不支持 MAT 7.3，请另存为 7.2 或 CSV") from exc
+        except (ValueError, IndexError) as exc:
+            raise ValueError("MAT 文件格式异常，请另存为 4 至 7.2 版本或 CSV") from exc
     return []
 
 
@@ -90,11 +95,27 @@ def _json_rows(data: Any) -> Iterable[Sequence[Any]]:
 
 
 def read_table(source: Path | str, opt: Options, stop: Stop = lambda: False) -> Dataset:
+    if stop():
+        raise InterruptedError("读取已取消")
+    try:
+        return _read_table(source, opt, stop)
+    except UnicodeError as exc:
+        raise ValueError("无法按所选编码读取，请改用 UTF-8、GBK 或 UTF-16 后重新预览") from exc
+    except csv.Error as exc:
+        raise ValueError("表格格式错误，请检查分隔符、引号及字段长度") from exc
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"JSON 第 {exc.lineno} 行第 {exc.colno} 列格式错误") from exc
+
+
+def _read_table(source: Path | str, opt: Options, stop: Stop) -> Dataset:
     name = source.stem if isinstance(source, Path) else "剪贴板"
     ext = source.suffix.lower() if isinstance(source, Path) else ""
     c1, r1, c2, r2 = 1, 1, 0, 0
     if opt.region:
-        c1, r1, c2, r2 = range_boundaries(opt.region.upper())
+        try:
+            c1, r1, c2, r2 = range_boundaries(opt.region.upper())
+        except ValueError as exc:
+            raise ValueError("范围示例 B2:D20，请核对起止行列") from exc
         if not all((r1, c1, r2, c2)) or r2 < r1 or c2 < c1:
             raise ValueError("范围示例 B2:D20，请核对起止行列")
 
@@ -110,6 +131,8 @@ def read_table(source: Path | str, opt: Options, stop: Stop = lambda: False) -> 
                 continue
             values = row[c1 - 1 : c2 or None]
             if not len(values):
+                if c2 and len(row):
+                    raise ValueError(f"第 {i} 行超出所选列范围，请检查数据")
                 continue
             if any(isinstance(x, dict | list) for x in values):
                 raise ValueError(f"第 {i} 行有嵌套数据，请展开后重试")
@@ -142,6 +165,9 @@ def read_table(source: Path | str, opt: Options, stop: Stop = lambda: False) -> 
                 return collect(wb[member].iter_rows(values_only=True), opt.header)
             finally:
                 wb.close()
+        shape = next(shape for name, shape, _ in whosmat(str(source)) if name == member)
+        if math.prod(shape) > MAX_CELLS:
+            raise ValueError("MAT 矩阵超过 400 万单元格，请先拆分或导出为 CSV")
         matrix = loadmat(str(source), variable_names=[member])[member]
         if matrix.dtype.kind not in "fiu":
             raise ValueError("请选择实数矩阵")
@@ -154,6 +180,8 @@ def read_table(source: Path | str, opt: Options, stop: Stop = lambda: False) -> 
         else io.StringIO(source)
     ) as stream:
         if ext == ".json":
+            if isinstance(source, Path) and source.stat().st_size > 100 * 1024**2:
+                raise ValueError("JSON 超过 100 MiB，请先拆分或导出为 CSV")
             data = json.load(stream)
             return collect(
                 _json_rows(data),
@@ -171,7 +199,10 @@ def read_table(source: Path | str, opt: Options, stop: Stop = lambda: False) -> 
                 delimiter = "\t" if "\t" in sample or ext == ".tsv" else ","
         if len(delimiter) != 1:
             raise ValueError("分隔符必须是单个字符")
-        return collect(csv.reader(stream, delimiter=delimiter, strict=True), opt.header)
+        return collect(
+            csv.reader(stream, delimiter=delimiter, strict=True, skipinitialspace=delimiter == " "),
+            opt.header,
+        )
 
 
 def missing(v: str) -> bool:
@@ -205,12 +236,39 @@ def profile(table: Dataset, index: int, stop: Stop = lambda: False) -> tuple[str
     info = f"数值 {len(values)}    缺失 {absent}    文本 {other}"
     if values:
         info += f"\n最小 {min(values):.5g}    最大 {max(values):.5g}"
-        info += f"\n均值 {statistics.fmean(values):.5g}"
-    return info, values[:: max(1, math.ceil(len(values) / 500))]
+        try:
+            mean = statistics.fmean(values)
+        except OverflowError:
+            scale = max(map(abs, values))
+            mean = statistics.fmean(v / scale for v in values) * scale
+        info += f"\n均值 {mean:.5g}"
+    if len(values) <= 500:
+        return info, values
+    # Keep both ends and each bucket's extrema in the order in which they occurred.
+    # A fixed stride can miss a short excursion or erase a repeating signal entirely.
+    points = [values[0]]
+    interior = len(values) - 2
+    for bucket in range(249):
+        if stop():
+            raise InterruptedError
+        start = 1 + bucket * interior // 249
+        end = 1 + (bucket + 1) * interior // 249
+        positions = range(start, end)
+        lo = min(positions, key=values.__getitem__)
+        hi = max(positions, key=values.__getitem__)
+        points.extend((values[min(lo, hi)], values[max(lo, hi)]))
+    points.append(values[-1])
+    return info, points
 
 
 def transform(
-    table: Dataset, index: int, action: str, value: str, stop: Stop = lambda: False
+    table: Dataset,
+    index: int,
+    action: str,
+    value: str,
+    stop: Stop = lambda: False,
+    *,
+    version: int | None = None,
 ) -> Dataset:
     rows = []
     count = 0
@@ -224,6 +282,8 @@ def transform(
             count += 1
             if action == "跳过缺失行":
                 continue
+            if table.types and table.types[index] == "数值":
+                scalar(value, table.columns[index], i)
             row = (*row[:index], value, *row[index + 1 :])
         rows.append(row)
     types = list(table.types or ("自动",) * len(table.columns))
@@ -231,6 +291,7 @@ def transform(
         types[index] = action
     return replace(
         table,
+        version=version if version is not None else table.version,
         types=tuple(types),
         rows=tuple(rows),
         note=f"{table.columns[index]} · {action} {value} · 影响 {count} 行",
@@ -243,17 +304,22 @@ def mapped(table: Dataset, binding: dict[str, str], source: str = "") -> str:
     if fields and fields.get("kind") != kind:
         raise ValueError("模型类型不同，请新建模型")
 
-    def col(role: str) -> list[str]:
+    def column_index(role: str, *, numeric: bool = False) -> int:
         key = binding.get(role, "")
         if key not in table.columns:
             raise ValueError(f"请选择「{role}」对应的数据列")
         j = table.columns.index(key)
+        if numeric and table.types and table.types[j] == "文本":
+            raise ValueError(f"{role} 需要数值列")
+        return j
+
+    def col(role: str) -> list[str]:
+        j = column_index(role)
         return [row[j] for row in table.rows]
 
     def numbers(role: str) -> list[float]:
-        if table.types and table.types[table.columns.index(binding[role])] == "文本":
-            raise ValueError(f"{role} 需要数值列")
-        return [scalar(v, binding[role], i) for i, v in enumerate(col(role), 1)]
+        j = column_index(role, numeric=True)
+        return [scalar(row[j], binding[role], i) for i, row in enumerate(table.rows, 1)]
 
     if kind == "fit":
         if len(table.rows) > 10000:
@@ -265,6 +331,8 @@ def mapped(table: Dataset, binding: dict[str, str], source: str = "") -> str:
             fields["weights"] = numbers("weights")
     elif kind == "linear":
         # Each variable occupies one row. A constraint column has an explicit sense and RHS.
+        if len(table.rows) > 1000:
+            raise ValueError("线性规划最多支持 1000 个变量，请缩小范围")
         constraints = json.loads(binding["constraints"])
         if not isinstance(constraints, list) or not constraints:
             raise ValueError("请至少映射一个约束")
@@ -280,15 +348,25 @@ def mapped(table: Dataset, binding: dict[str, str], source: str = "") -> str:
         for key in ("lower", "upper"):
             fields.pop(key, None)
             if binding.get(key):
-                fields[key] = numbers(key)
+                j = column_index(key, numeric=True)
+                fields[key] = [
+                    "" if not row[j].strip() else scalar(row[j], binding[key], i)
+                    for i, row in enumerate(table.rows, 1)
+                ]
     elif kind == "dynamic":
         fields = fields or tomllib.loads(list(EXAMPLES.values())[-1])
-        row = int(binding.get("row", "1"))
+        try:
+            row = int(binding.get("row", "1"))
+        except ValueError as exc:
+            raise ValueError("PID 参数行须为整数，从 1 开始") from exc
         if not 1 <= row <= len(table.rows):
             raise ValueError("PID 参数行超出范围")
         fields.update(
             mode="pid",
-            parameters=[scalar(col(k)[row - 1], binding[k], row) for k in ("Kp", "Ki", "Kd")],
+            parameters=[
+                scalar(table.rows[row - 1][column_index(k, numeric=True)], binding[k], row)
+                for k in ("Kp", "Ki", "Kd")
+            ],
         )
     else:
         raise ValueError("请在模型搭建中补充此模型的字段")

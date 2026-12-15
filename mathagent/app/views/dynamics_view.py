@@ -790,9 +790,11 @@ class DynamicsView(QWidget):
         if ok:
             try:
                 model = DynamicModel.parse(json.loads(text))
-                self.install(
-                    model, self.snapshot if model == self.model else self.child("document")
-                )
+                if self.model is None:
+                    self.start_model(model, {"source": "document"})
+                elif model != self.model:
+                    self.install(model, self.child("document"))
+                    self._edited()
             except (ValueError, OverflowError, RecursionError) as exc:
                 self.feedback.setText(str(exc))
 

@@ -87,17 +87,19 @@ class Orbit(QWidget):
         ramp.setColorAt(0, QColor(self.colors["ws_orbit_start"]))
         ramp.setColorAt(0.51, QColor(self.colors["ws_trace"]))
         ramp.setColorAt(1, QColor(self.colors["ws_orbit_end"]))
-        strands = 5 if self.compact else 13
+        strands = 5 if self.compact else 14
         for i in range(strands):
             offset = i / (strands - 1) - 0.5
             line = QPolygonF()
             for x, y, u in self.rim:
+                # Maintain a visible ribbon at the crossing as its twist travels
+                # around the two loops, even on a high-DPI display.
                 twist = 0.5 + 0.5 * sin(u + 3 * t)
-                extent = offset * (0.052 + 0.253 * twist)
+                extent = offset * (0.13 + 0.23 * twist)
                 line.append(
                     QPointF(
                         x * (0.94 + extent * cos(u + 2 * t)),
-                        1.12 * x * y
+                        1.20 * x * y
                         + extent * (sin(2 * u - 3 * t) + 0.64 * y)
                         + 0.03 * x * sin(4 * t),
                     )
@@ -105,9 +107,9 @@ class Orbit(QWidget):
             pen = QPen()
             pen.setBrush(ramp)
             pen.setCosmetic(True)
-            pen.setWidthF(0.96 if self.compact else 1.12)
+            pen.setWidthF((0.90 if self.compact else 1.03) * self.devicePixelRatioF())
             p.setPen(pen)
-            p.setOpacity(0.62 + 0.36 * (0.5 + 0.5 * cos(7 * t - 4 * offset)))
+            p.setOpacity(0.73 + 0.26 * (0.5 + 0.5 * cos(7 * t - 4 * offset)))
             p.drawPolyline(line)
         p.end()
 

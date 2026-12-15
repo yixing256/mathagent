@@ -102,6 +102,11 @@ class ResultsView(QWidget):
         )
         header = QHBoxLayout()
         header.addWidget(self._history, 1)
+        self.preview_caption = QLabel()
+        self.preview_caption.setMinimumWidth(0)
+        self.preview_caption.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.preview_caption.hide()
+        header.addWidget(self.preview_caption, 1)
         self._pill = status_pill(T.STATUS_IDLE)
         header.addWidget(self._pill)
         layout.addLayout(header)
@@ -186,12 +191,17 @@ class ResultsView(QWidget):
         layout.addWidget(self._empty, 1)
         root.addWidget(card)
         self._navigation = False
+        self._grouped = False
         self.show_idle()
 
     def enable_navigation(self) -> None:
         self._navigation = True
         self._build.setVisible(self._record is None)
         self._explain.setVisible(self._record is not None)
+
+    def use_run_tree(self, enabled: bool) -> None:
+        self._grouped = enabled
+        self._history.setVisible(not enabled and self._history.count() > 0)
 
     @staticmethod
     def _set_kpi(card: QFrame, value: str) -> None:
@@ -333,6 +343,8 @@ class ResultsView(QWidget):
         self._background(load, display)
 
     def _clear_result(self) -> None:
+        self.preview_caption.clear()
+        self.preview_caption.hide()
         self._revision += 1
         self._solution = None
         self._record = None
@@ -362,7 +374,7 @@ class ResultsView(QWidget):
     def show_idle(self) -> None:
         self._clear_result()
         self._build.setVisible(self._navigation)
-        self._history.setVisible(self._history.count() > 0)
+        self._history.setVisible(self._history.count() > 0 and not self._grouped)
         self._message.setText(W.RESULTS_EMPTY)
         set_property(self._message, "state", "")
         self._set_pill(self._pill, T.STATUS_IDLE, "")

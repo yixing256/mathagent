@@ -10,7 +10,7 @@ import json
 from collections.abc import Iterable, Iterator, Mapping
 from typing import Any
 
-from .contracts import ChunkKind, FinishReason, LLMChunk, LLMRequest, Message, Usage
+from .contracts import ChunkKind, FinishReason, LLMChunk, LLMRequest, Message, Usage, check_tools
 from .errors import LLMError, LLMErrorCode
 from .profiles import ProviderProfile, capabilities_for
 
@@ -45,6 +45,12 @@ def _content_of(message: Message) -> list[dict[str, Any]]:
                 },
             }
         )
+    if message.reply_to:
+        return [{"type": "tool_result", "tool_use_id": message.reply_to, "content": message.text}]
+    blocks.extend(
+        {"type": "tool_use", "id": c.id, "name": c.name, "input": c.arguments}
+        for c in message.calls
+    )
     return blocks
 
 
@@ -54,14 +60,23 @@ def build_payload(
     stream: bool = True,
     extra: Mapping[str, object] | None = None,
 ) -> dict[str, Any]:
+    check_tools(request.messages)
     model = (request.model or profile.default_model).strip()
     caps = capabilities_for(profile, model)
     # Anthropic 必填 max_tokens；默认值只从档案里取，不在这里写死数字。
     max_tokens = request.max_tokens or int(profile.defaults["max_tokens"])
+    messages: list[dict[str, Any]] = []
+    last_tool = False
+    for m in request.messages:
+        if m.reply_to and last_tool:
+            messages[-1]["content"].extend(_content_of(m))
+        else:
+            messages.append({"role": "user" if m.reply_to else m.role, "content": _content_of(m)})
+        last_tool = bool(m.reply_to)
     payload: dict[str, Any] = {
         "model": model,
         "max_tokens": max_tokens,
-        "messages": [{"role": m.role, "content": _content_of(m)} for m in request.messages],
+        "messages": messages,
         "stream": stream,
     }
     if request.system:
