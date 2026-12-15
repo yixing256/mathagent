@@ -46,7 +46,7 @@ class Orbit(QWidget):
         self.phase = 0.0
         rng = Random(71)
         self.stars = [(rng.random(), rng.random(), rng.random()) for _ in range(270)]
-        count = 44 if compact else 112
+        count = 60 if compact else 200
         self.rim = [
             (cos(tau * k / count), sin(tau * k / count), tau * k / count) for k in range(count + 1)
         ]
@@ -79,67 +79,36 @@ class Orbit(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
-        size = max(1.0, min(w * 0.32, h * 0.375))
-        base = QColor(self.colors["ws_canvas"])
-        ice = QColor(self.colors["ws_accent"])
-        blue = QColor(self.colors["ws_trace"])
-        edge = QColor(self.colors["ws_ink"])
-        if not self.compact:
-            haze = QRadialGradient(QPointF(w * 0.54, h * 0.48), min(w, h) * 0.53)
-            haze.setColorAt(0, _mix(base, blue, 0.18))
-            haze.setColorAt(1, base)
-            p.fillRect(self.rect(), haze)
-            for x, y, z in self.stars:
-                if 0.05 < x < 0.95:
-                    p.setPen(QPen(_mix(base, ice, 0.12 + 0.65 * z**4), 0.6 + z * 0.65))
-                    p.drawPoint(QPointF(x * w, y * h))
-        p.translate(w * 0.5, h * 0.5)
-        p.rotate(-19 + 5 * sin(3 * t))
+        size = max(1.0, min(w * 0.385, h * 0.447))
+        p.translate(w * 0.5, h * 0.50)
+        p.rotate(-14 + 3 * sin(3 * t))
         p.scale(size, size)
-        tilt = 0.56 + 0.07 * sin(4 * t)
-        roll = 1.94 + 3 * t
-        points = []
-        for x, y, u in self.rim:
-            angle = u * 0.5 + roll
-            scale = 1 / (1 - 0.09 * y)
-            center = QPointF(x, y * sin(tilt)) * scale
-            extent = QPointF(
-                x * cos(angle), y * cos(angle) * sin(tilt) - sin(angle) * cos(tilt)
-            ) * (0.39 * scale)
-            points.append((center - extent, center + extent))
-        pen = QPen()
-        pen.setCosmetic(True)
-        pen.setWidthF(0.95)
-        for k in self.order:
-            a, b = points[k]
-            d, c = points[k + 1]
-            _, y, u = self.rim[k]
-            shine = (0.5 + 0.5 * cos(2 * u - 7 * t)) ** 6
-            face = _mix(base, blue, 0.24 + 0.15 * y + 0.26 * shine)
-            light = _mix(blue, ice, 0.48 + 0.46 * sin(u - 2 * t))
-            hi = _mix(light, edge, 0.16 + 0.66 * shine)
-            g = QLinearGradient(a, b)
-            g.setColorAt(0, hi)
-            g.setColorAt(0.12, light)
-            g.setColorAt(0.42 + 0.22 * sin(u + 3 * t), face)
-            g.setColorAt(0.87, _mix(face, light, 0.43))
-            g.setColorAt(1, hi)
-            pen.setBrush(g)
-            p.setPen(pen)
-            p.setBrush(g)
-            p.drawPolygon(QPolygonF([a, b, c, d]))
-            if size > 60:
-                p.setPen(QPen(_mix(face, base, 0.48), 0.55 / size))
-                p.drawLines(
-                    [
-                        pt
-                        for n in range(1, 21)
-                        for pt in (a + (b - a) * (n / 21), d + (c - d) * (n / 21))
-                    ]
+        ramp = QLinearGradient(QPointF(-0.93, 0.42), QPointF(0.9, -0.46))
+        ramp.setColorAt(0, QColor(self.colors["ws_orbit_start"]))
+        ramp.setColorAt(0.51, QColor(self.colors["ws_trace"]))
+        ramp.setColorAt(1, QColor(self.colors["ws_orbit_end"]))
+        strands = 5 if self.compact else 13
+        for i in range(strands):
+            offset = i / (strands - 1) - 0.5
+            line = QPolygonF()
+            for x, y, u in self.rim:
+                twist = 0.5 + 0.5 * sin(u + 3 * t)
+                extent = offset * (0.052 + 0.253 * twist)
+                line.append(
+                    QPointF(
+                        x * (0.94 + extent * cos(u + 2 * t)),
+                        1.12 * x * y
+                        + extent * (sin(2 * u - 3 * t) + 0.64 * y)
+                        + 0.03 * x * sin(4 * t),
+                    )
                 )
-            p.setPen(QPen(hi, 1.15 / size))
-            p.drawLine(a, d)
-            p.drawLine(b, c)
+            pen = QPen()
+            pen.setBrush(ramp)
+            pen.setCosmetic(True)
+            pen.setWidthF(0.96 if self.compact else 1.12)
+            p.setPen(pen)
+            p.setOpacity(0.62 + 0.36 * (0.5 + 0.5 * cos(7 * t - 4 * offset)))
+            p.drawPolyline(line)
         p.end()
 
 

@@ -76,6 +76,8 @@ class Studio(QWidget):
     history = Signal()
     drawerChanged = Signal(bool)
     cancelAssistant = Signal()
+    documentLoaded = Signal(str)
+    loading = False
 
     def __init__(self, settings: QSettings) -> None:
         super().__init__()
@@ -117,7 +119,7 @@ class Studio(QWidget):
         self.new.setMenu(menu)
         tools.addWidget(self.new)
         self.open_file = button("打开", self._open)
-        self.save_file = button("另存为", self._save)
+        self.save_file = button("导出源码", self._save)
         self.csv = button("导入 CSV", self._csv)
         self.csv.setToolTip("将两列 x、y 样本导入拟合模型")
         for item in (self.open_file, self.save_file, self.csv):
@@ -231,7 +233,7 @@ class Studio(QWidget):
         self.log("选择模型类型，或在右侧描述要解决的问题。")
         for keys, callback in (
             ("Ctrl+O", self.open_file.click),
-            ("Ctrl+S", self.save_file.click),
+            ("Ctrl+Alt+S", self.save_file.click),
             ("Ctrl+L", self.toggle.click),
             ("F5", self.execute.click),
         ):
@@ -659,6 +661,7 @@ class Studio(QWidget):
     def load(self, source: str, name: str, snapshot: JsonObject | None = None) -> None:
         self._previous = None
         self.revert.hide()
+        self.loading = True
         self._name = name
         self.builder.reset_history()
         self._page(self.editor)
@@ -678,6 +681,8 @@ class Studio(QWidget):
         self.attach.setChecked(False)
         self.editor.setFocus()
         self._cursor()
+        self.loading = False
+        self.documentLoaded.emit(source)
         self.log("已载入文档   ·   Ctrl+Enter 运行，Ctrl+Z 撤销。")
 
     def reset(self) -> None:

@@ -238,6 +238,7 @@ class SignalFlow(QWidget):
 class DynamicsView(QWidget):
     requested = Signal()
     sentenceRequested = Signal(str)
+    created = Signal()
     historyRequested = Signal()
     changed = Signal()
 
@@ -286,6 +287,8 @@ class DynamicsView(QWidget):
         ai.addWidget(self.prompt, 1)
         ai.addWidget(self.propose)
         root.addLayout(ai)
+        for i in range(ai.count()):
+            ai.itemAt(i).widget().hide()
         self.toolbar = QHBoxLayout()
         self.new_plant = _button("新建一阶对象…", "quietAction")
         self.new_tf = _button("传递函数…", "quietAction")
@@ -425,9 +428,7 @@ class DynamicsView(QWidget):
         guide = QVBoxLayout()
         guide.setSpacing(8)
         guide.addWidget(_label("从物理对象开始", "sheetHeading"))
-        guide.addWidget(
-            _label("控制对象可以来自方程、传递函数，\n也可以由上方的问题描述生成。", "sheetHint")
-        )
+        guide.addWidget(_label("从下方选择控制对象，或在模型搭建中使用建模助手。", "sheetHint"))
         guide.addSpacing(18)
         for name, help_text, callback in (
             ("一阶对象", "温控、液位、速度等惯性环节", self._first_order),
@@ -690,7 +691,7 @@ class DynamicsView(QWidget):
         self.chart.set_response(None)
         self.pages.setCurrentIndex(0)
         self.prompt.clear()
-        self.plant.setText("选择一阶对象、输入传递函数，或从问题描述建立模型。")
+        self.plant.setText("选择一阶对象，或输入传递函数。")
         self.metrics.setText("")
         self.gain.clear()
         self.revision.setText("空模型")
@@ -816,6 +817,8 @@ class DynamicsView(QWidget):
                 **metadata,
             },
         )
+
+        self.created.emit()
 
     def install(self, model: DynamicModel, snapshot: JsonObject) -> None:
         self.model, self.snapshot = model, dict(snapshot)

@@ -38,6 +38,7 @@ from mathagent.app.views.import_view import ImportView
 from mathagent.app.views.mode_gate import ModeGate
 from mathagent.app.views.model_view import ModelView
 from mathagent.app.views.results_view import ResultsView
+from mathagent.core.contracts import JsonObject
 from mathagent.services import modeling
 from mathagent.services.model_codec import AnySolution
 from mathagent.services.modeling import ModelProposal
@@ -341,6 +342,9 @@ class MainWindow(QMainWindow):
 
         self._jobs.start(open_default, opened)
 
+    def _snapshot(self, raw: JsonObject) -> JsonObject:
+        return raw
+
     def _solve_proposal(self, proposal: ModelProposal) -> None:
         if self._store is None:
             self._open_default(lambda: self._solve_proposal(proposal))
@@ -351,7 +355,7 @@ class MainWindow(QMainWindow):
                 proposal.request,
                 store=self._store,
                 run_id=self._current_run_id,
-                input_snapshot=proposal.snapshot,
+                input_snapshot=self._snapshot(proposal.snapshot),
             )
             self._task_projects[self._active_task] = self._store
             self._proposal = proposal

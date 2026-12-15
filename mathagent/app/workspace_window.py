@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from pathlib import Path
 from typing import cast
 
 from PySide6.QtCore import (
@@ -46,6 +47,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSlider,
+    QSplitter,
     QStackedWidget,
     QStatusBar,
     QStyle,
@@ -54,9 +56,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mathagent.app.documents import Documents
 from mathagent.app.i18n import workspace as W
 from mathagent.app.i18n import zh_CN as T
-from mathagent.app.main_window import MainWindow, _project_info
+from mathagent.app.main_window import MainWindow
 from mathagent.app.viewmodels.workbench_vm import Mode, Theme
 from mathagent.app.views.about_view import AboutView
 from mathagent.app.views.ai_view import AiView
@@ -73,6 +76,7 @@ from mathagent.core.lp_types import Constraint, Problem, Variable
 from mathagent.services.model_codec import AnySolution, Model, decode_model, decode_solution
 from mathagent.services.model_script import ScriptModel, parse_script
 from mathagent.services.modeling import ModelProposal, restore_request
+from mathagent.services.project_file import ProjectFile
 from mathagent.services.project_store import ProjectStore
 from mathagent.services.providers import Connection
 from mathagent.services.resources import tokens_for
@@ -403,6 +407,7 @@ class WorkspaceModel(ModelView):
         self._example.clicked.connect(self._load_preview)
         self._fold = _button("问题描述", "disclosure", self._toggle_description)
         self._prompt = prompt
+        prompt.hide()
         root.insertWidget(0, self._fold)
         self._fold.hide()
         self._editor.setObjectName("workspacePaper")
@@ -578,7 +583,7 @@ class WorkspaceModel(ModelView):
         super().clear_model()
         if hasattr(self, "_fold"):
             self._fold.hide()
-            self._prompt.show()
+            self._prompt.hide()
             self._preview.hide()
             self.starts.show()
             self._model_sheet.hide()
@@ -588,7 +593,7 @@ class WorkspaceModel(ModelView):
     def set_model_request(self, request: SolveRequest, revision_id: str = "") -> None:
         super().set_model_request(request, revision_id)
         self._fold.setText(self._summary())
-        self._fold.show()
+        self._fold.hide()
         self._prompt.hide()
         self._preview.hide()
         self.starts.hide()
@@ -723,7 +728,12 @@ class WorkspaceWindow(MainWindow):
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setFrameShape(QFrame.Shape.NoFrame)
-            scroll.setWidget(widget)
+            if key == "run":
+                self._run_split = QSplitter()
+                self._run_split.addWidget(widget)
+                scroll.setWidget(self._run_split)
+            else:
+                scroll.setWidget(widget)
             self._pane_index[key] = self._stack.addWidget(scroll)
         page = QHBoxLayout()
         page.setContentsMargins(0, 0, 14, 0)
@@ -748,6 +758,13 @@ class WorkspaceWindow(MainWindow):
         self._observed_selection: QItemSelectionModel | None = None
         self._switch_pane("studio")
         self._update_chips()
+        self.docs = Documents(self)
+        self._head_layout.insertWidget(4, self.docs.picker)
+        self._tabs["ai"].hide()
+        self._tabs["ai"].setShortcut(QKeySequence())
+        self._results_view._explain.setText("询问助手")
+        self._run_split.insertWidget(0, self.docs.tree)
+        self._run_split.setStretchFactor(1, 1)
 
     def _tool_rail(self) -> QFrame:
         rail = QFrame()
@@ -772,6 +789,7 @@ class WorkspaceWindow(MainWindow):
         header = QFrame()
         header.setObjectName("workspaceHeader")
         row = QHBoxLayout(header)
+        self._head_layout = row
         row.setContentsMargins(16, 8, 14, 8)
         row.setSpacing(5)
         self._dock = QWidget()
@@ -795,6 +813,7 @@ class WorkspaceWindow(MainWindow):
         self._model_button.setAccessibleName("切换 AI 模型")
         self._model_button.setObjectName("modelPicker")
         self._model_button.setMenu(self._picker)
+        self._model_button.setMinimumWidth(170)
         row.addWidget(self._model_button)
         row.addSpacing(12)
         group = ViewSelector()
@@ -821,7 +840,7 @@ class WorkspaceWindow(MainWindow):
         self._run_button.setObjectName("focalAction")
         self._cancel_button = QPushButton("取消任务")
         self._cancel_button.setObjectName("quietAction")
-        self._restore_button = _button("载入模型", "quietAction", self._restore_selected_model)
+        self._restore_button = _button("恢复参数", "quietAction", self._restore_selected_model)
         row.addWidget(self._restore_button)
         row.addWidget(self._run_button)
         row.addWidget(self._cancel_button)
@@ -870,8 +889,8 @@ class WorkspaceWindow(MainWindow):
         return self._detail
 
     def _load_production(self) -> None:
-        self._model_view.set_model_request(production_request())
         self._switch_pane("model")
+        self._model_view.set_model_request(production_request())
 
     def _show_pump(self) -> None:
         self._switch_pane("model")
@@ -927,7 +946,10 @@ class WorkspaceWindow(MainWindow):
         self._current_run_id = new_id("run")
         try:
             self._active_task = self._bridge.submit(
-                model, store=self._store, run_id=self._current_run_id, input_snapshot=snapshot
+                model,
+                store=self._store,
+                run_id=self._current_run_id,
+                input_snapshot=self.docs.snapshot(snapshot),
             )
         except (ValueError, OSError, RuntimeError) as error:
             self._model_failed(str(error))
@@ -948,6 +970,8 @@ class WorkspaceWindow(MainWindow):
             self._run_button.setEnabled(False)
         cast(WorkspaceModel, self._model_view).starts.setEnabled(not busy)
         self._studio.set_busy(busy)
+        if hasattr(self, "docs"):
+            self.docs.picker.setEnabled(not busy)
         self._dynamics.set_busy(busy)
         self._model_button.setEnabled(not busy and self._vm.pane != "providers")
         self._providers.setEnabled(not busy)
@@ -1001,7 +1025,7 @@ class WorkspaceWindow(MainWindow):
         self._picker.manage.connect(self._configure)
         self._picker.chosen.connect(self._choose_model)
         self._providers.activated.connect(self._use_connection)
-        self._providers.dismissed.connect(lambda: self._switch_pane(self._return_to))
+        self._providers.dismissed.connect(lambda: self.docs.travel(-1))
         self._studio.history.connect(lambda: self._switch_pane("run"))
         self._studio.jobs.busyChanged.connect(self._on_busy)
         self._studio.drawerChanged.connect(
@@ -1059,6 +1083,17 @@ class WorkspaceWindow(MainWindow):
             self._chip_model.setText(self._dynamics.revision.text())
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        if self.docs.jobs.is_busy:
+            event.ignore()
+            return
+        if (
+            self.docs.dirty
+            and (self._store is None or isinstance(self._store, ProjectFile))
+            and not self._bridge.is_busy
+            and not self.docs.keep()
+        ):
+            event.ignore()
+            return
         self._studio.jobs.cancel()
         self._studio.plot_jobs.cancel()
         self._providers.leave()
@@ -1073,9 +1108,11 @@ class WorkspaceWindow(MainWindow):
         def open_model(draft: ScriptModel) -> None:
             if self._vm.pane != "studio" or not isinstance(draft.model, DynamicModel):
                 return
+            self.docs.muted = True
             self._dynamics.start_model(
                 draft.model, {"source": "editor", "parent_revision_id": parent}
             )
+            self.docs.muted = False
             self._switch_pane("dynamics")
 
         self._studio.jobs.start(lambda _: parse_script(source), open_model)
@@ -1121,7 +1158,10 @@ class WorkspaceWindow(MainWindow):
         self._current_run_id = new_id("run")
         try:
             self._active_task = self._bridge.submit(
-                model, store=self._store, run_id=self._current_run_id, input_snapshot=view.snapshot
+                model,
+                store=self._store,
+                run_id=self._current_run_id,
+                input_snapshot=self.docs.snapshot(view.snapshot),
             )
         except (OSError, ValueError, RuntimeError) as exc:
             self._model_failed(str(exc))
@@ -1168,6 +1208,8 @@ class WorkspaceWindow(MainWindow):
         if self._jobs.is_busy or self._bridge.is_busy or record is None:
             return
         saved = dict(record.input_snapshot or {})
+        if isinstance(self._store, ProjectFile) and self.docs.restore(saved, record.run_id):
+            return
         script = saved.get("script")
         if isinstance(script, str):
             self._studio_job = True
@@ -1234,9 +1276,7 @@ class WorkspaceWindow(MainWindow):
             self._vm.set_status("error", "请检查模型或服务配置")
             self._update_chips()
             return
-        panel = cast(WorkspaceModel, self._model_view)
-        if panel._prompt.isHidden():
-            panel._toggle_description()
+        self._status_message(message)
         super()._model_failed(message)
 
     def _set_layout(self, mode: str) -> None:
@@ -1317,6 +1357,8 @@ class WorkspaceWindow(MainWindow):
 
     def _selected(self, run_id: str) -> None:
         super()._selected(run_id)
+        if run_id and hasattr(self, "docs") and self._vm.pane == "run":
+            self.docs.record()
         self._restore_button.setVisible(self._vm.pane == "run" and bool(run_id))
         self._restore_button.setEnabled(
             bool(run_id) and not self._jobs.is_busy and not self._bridge.is_busy
@@ -1377,6 +1419,8 @@ class WorkspaceWindow(MainWindow):
             if name == "providers":
                 self._return_to = self._vm.pane
                 self._providers.refresh(requested)
+        if hasattr(self, "docs"):
+            self.docs.apply_page(name)
         super()._switch_pane(name)
         self._pane_title.setText(_PANES[name])
         self._sky.index = self._pane_index[name]
@@ -1390,6 +1434,21 @@ class WorkspaceWindow(MainWindow):
         self._dynamic_status()
         self._on_busy(False)
         self._sync_inspector()
+        if hasattr(self, "docs"):
+            self.docs.record()
+
+    def _snapshot(self, raw: JsonObject) -> JsonObject:
+        return self.docs.snapshot(raw)
+
+    def _choose_project(self, *, create: bool) -> None:
+        self.docs.choose(create)
+
+    def _open_default(self, resume: Callable[[], None]) -> None:
+        self.docs.default(resume)
+
+    def _on_settled(self, task_id: str, run_id: str, state: str, error: str) -> None:
+        super()._on_settled(task_id, run_id, state, error)
+        self.docs.reload_history()
 
     def _use_project(
         self, store: ProjectStore, name: str, run_count: int, *, clear_editor: bool = True
@@ -1416,12 +1475,8 @@ class WorkspaceWindow(MainWindow):
         if self._settings.value("theme", "dark") == "dark":
             self._vm.set_theme("dark")
         last = str(self._settings.value("project/path", ""))
-        if self._store is None and last:
-
-            def opened(info: tuple[ProjectStore, str, int]) -> None:
-                self._use_project(*info, clear_editor=False)
-
-            self._jobs.start(lambda _: _project_info(ProjectStore.open(last)), opened)
+        if self._store is None and last.lower().endswith(".mathagent"):
+            self.docs.open(Path(last))
         self._studio.new.setFocus()
 
     def _apply_theme(self, theme: Theme) -> None:

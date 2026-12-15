@@ -29,6 +29,7 @@ class ProjectFile(ProjectStore):
     """A handle owns an optimistic writer generation, never a cross-thread connection."""
 
     generation: int = 0
+    workspace: Book | None = None
 
     @classmethod
     def new(cls, path: Path) -> ProjectFile:
@@ -147,6 +148,10 @@ class ProjectFile(ProjectStore):
                 )
             except sqlite3.IntegrityError as exc:
                 raise RunExistsError("该次运行已经保存") from exc
+            if self.workspace is not None:
+                db.execute(
+                    "UPDATE project SET book=?", (dumps(self.workspace.payload(), indent=None),)
+                )
             if expose:
                 db.execute("UPDATE project SET selected=?", (record.run_id,))
         return record

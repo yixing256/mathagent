@@ -12,10 +12,10 @@ from mathagent.ai.secure_store import MemoryStore
 from mathagent.app.workspace_window import WorkspaceWindow
 from mathagent.core.dynamic_types import TimeResponse
 from mathagent.services import providers
-from mathagent.services.project_store import ProjectStore
+from mathagent.services.project_file import ProjectFile
 from PySide6.QtCore import QPoint, QSettings, Qt, QTimer
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QStyle
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox, QStyle
 from pytestqt.qtbot import QtBot
 
 from tests.contract.helpers import FAKE_ENV, FAKE_KEY, transport_returning
@@ -46,8 +46,9 @@ def workbench(
     window._layout_buttons["pub"].click()
     window._theme_button.click()
     project = tmp_path / "温控实验"
-    project.mkdir()
-    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_: str(project))
+    project = project.with_suffix(".mathagent")
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Discard)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(project), ""))
     window._project_menu.actions()[0].trigger()
     qtbot.waitUntil(lambda: window._store is not None)
     window._tabs["dynamics"].click()
@@ -90,7 +91,7 @@ def _wait_for_run(window: WorkspaceWindow, qtbot: QtBot, count: int) -> TimeResp
     assert record.status == "succeeded", record.error
     assert record.input_snapshot["revision_id"] == view.snapshot["revision_id"]
     assert record.problem["model"] == view.current_model().document()
-    assert ProjectStore.open(window._store.directory).manifest.current_run_id == record.run_id
+    assert ProjectFile.read(window._store.directory)[0].manifest.current_run_id == record.run_id
     assert view.response is not None and view.response == results._solution == view.chart.response
     return view.response
 

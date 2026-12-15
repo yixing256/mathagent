@@ -16,7 +16,10 @@ from tests.services.helpers import profit_case
 
 
 @pytest.fixture
-def desk(qtbot, tmp_path):
+def desk(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Discard)
     settings = QSettings(str(tmp_path / "work.ini"), QSettings.Format.IniFormat)
     widget = WorkspaceWindow(settings=settings)
     qtbot.addWidget(widget)
@@ -176,3 +179,32 @@ def test_assistant_reuse_and_revert(desk, qtbot, tmp_path):
     assert studio.revert.isHidden() and studio.inspector.isHidden()
     studio.clear_chat.click()
     assert studio.recall.isHidden() and studio.prompt.document().isEmpty()
+
+
+def test_history_shared_draft(desk, qtbot):
+    studio = desk._studio
+    docs = desk.docs
+    studio.create_model("dynamic")
+    qtbot.wait(25)
+    first = docs.book.current
+    assert first.name == "动态仿真 1"
+    desk._switch_pane("dynamics")
+    desk._dynamics.mode.setCurrentIndex(desk._dynamics.mode.findData("pid"))
+    desk._dynamics.params.setText("4, 1, 0")
+    desk._dynamics._edited()
+    desk._switch_pane("studio")
+    assert len(docs.book.models) == 1
+    assert "4.0, 1.0, 0.0" in studio.editor.toPlainText()
+    docs.travel(-1)
+    assert desk._vm.pane == "dynamics"
+    docs.travel(1)
+    assert desk._vm.pane == "studio"
+    docs.duplicate()
+    assert docs.book.current.name == "动态仿真 2"
+    docs.select(first.key)
+    docs.travel(-1)
+    assert docs.book.current.name == "动态仿真 2"
+    desk._switch_pane("providers")
+    assert not docs.forward.isEnabled()
+    docs.travel(-1)
+    assert desk._vm.pane == "studio"
