@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -43,6 +44,14 @@ class Thread:
         )
 
 
+@dataclass(frozen=True)
+class Entry:
+    scope: tuple[str, str, str]
+    key: str
+    title: str
+    stamp: str
+
+
 class Chats:
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -69,9 +78,17 @@ class Chats:
             (?,?,?,?,?,strftime('%Y-%m-%d %H:%M:%f','now','localtime'))""",
                 (item.key, *item.scope, clean(item.title)),
             )
+            # Messages are append-only. Avoid reprocessing the entire transcript
+            # on every reply, especially after resuming a long conversation.
+            start = db.execute(
+                "SELECT COALESCE(MAX(pos)+1,0) FROM messages WHERE session=?", (item.key,)
+            ).fetchone()[0]
             db.executemany(
-                "INSERT OR IGNORE INTO messages VALUES (?,?,?,?)",
-                ((item.key, i, r, clean(t)) for i, (r, t) in enumerate(item.messages)),
+                "INSERT INTO messages VALUES (?,?,?,?)",
+                (
+                    (item.key, i, r, clean(t))
+                    for i, (r, t) in enumerate(item.messages[start:], start)
+                ),
             )
 
     def rebind(self, previous: str, project: str) -> None:
@@ -92,6 +109,24 @@ class Chats:
                     (*scope, query, query),
                 )
             )
+
+    def archive(
+        self, scope: tuple[str, str, str], query: str, stop: Callable[[], bool]
+    ) -> list[Entry]:
+        """Keep saved projects isolated. Unsaved workspaces have bare UUID hex IDs."""
+        assistant, project, _ = scope
+        temporary = bool(re.fullmatch("[0-9a-f]{32}", project))
+        with closing(self.connect()) as db:
+            db.set_progress_handler(lambda: int(stop()), 1000)
+            rows = db.execute(
+                """SELECT project,model,id,title,stamp FROM sessions WHERE assistant=?
+                AND (project=? OR (? AND length(project)=32 AND project NOT GLOB '*[^0-9a-f]*'))
+                AND (?='' OR instr(title,?) OR EXISTS
+                (SELECT 1 FROM messages WHERE session=sessions.id AND instr(body,?)))
+                ORDER BY stamp DESC,rowid DESC""",
+                (assistant, project, temporary, query, query, query),
+            )
+            return [Entry((assistant, p, m), uid, title, stamp) for p, m, uid, title, stamp in rows]
 
     def load(self, scope: tuple[str, str, str], key: str) -> Thread:
         with closing(self.connect()) as db:

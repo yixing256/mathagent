@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSlider,
     QSplitter,
     QStackedWidget,
@@ -66,7 +67,7 @@ from mathagent.app.views.ai_view import AiView
 from mathagent.app.views.datasets import DataView
 from mathagent.app.views.dynamics_view import DynamicsView
 from mathagent.app.views.library import Compare, Library
-from mathagent.app.views.model_view import ModelView
+from mathagent.app.views.model_view import ModelView, TableSetup
 from mathagent.app.views.orbit import Orbit, SkyBand
 from mathagent.app.views.overlay import Assistant
 from mathagent.app.views.provider_view import ModelPicker, ProviderPanel, saved_connection
@@ -416,6 +417,13 @@ class WorkspaceModel(ModelView):
         root.insertWidget(0, self._fold)
         self._fold.hide()
         self._editor.setObjectName("workspacePaper")
+        self.new_table = QPushButton("新建空白表格")
+        self.resize_table = QPushButton("调整规模")
+        for button in (self.resize_table, self.new_table):
+            button.setObjectName("quietAction")
+            self._editor_header.addWidget(button)
+        self._editor_header.insertWidget(1, _label("双击编辑  ·  边界留空表示不限", "sheetHint"))
+        self._con_table.setToolTip("每行一条约束，双击关系选择 ≤、≥ 或 =，最后一列填写右端值。")
         for table in (self._var_table, self._con_table):
             table.setObjectName("sheetTable")
             table.setShowGrid(False)
@@ -439,7 +447,13 @@ class WorkspaceModel(ModelView):
         start = QVBoxLayout(self.starts)
         start.setContentsMargins(20, 18, 20, 18)
         start.setSpacing(10)
-        start.addWidget(_label(W.TABLE_START, "panelHeading"))
+        heading = QHBoxLayout()
+        heading.addWidget(_label(W.TABLE_START, "panelHeading"))
+        heading.addStretch()
+        self.blank = QPushButton("新建空白表格")
+        self.blank.setObjectName("focalAction")
+        heading.addWidget(self.blank)
+        start.addLayout(heading)
         start.addWidget(_label(W.TABLE_HINT, "sheetHint"))
         choices = QHBoxLayout()
         self.production = QPushButton(W.PRODUCTION)
@@ -606,7 +620,9 @@ class WorkspaceModel(ModelView):
         self._fit_sheet()
         for table in (self._var_table, self._con_table):
             count = table.model().rowCount()
-            table.setFixedHeight(38 + 30 * min(7, max(1, count)))
+            table.setMinimumHeight(68 if count == 1 else 98)
+            table.setMaximumHeight(38 + 30 * min(9, max(1, count)) + 16)
+            table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
             header = table.horizontalHeader()
             sizing = (
                 QHeaderView.ResizeMode.Stretch
@@ -1028,9 +1044,35 @@ class WorkspaceWindow(MainWindow):
             table.setFocus()
             table.edit(cell)
 
+    def _setup_table(self, *, resize: bool = False) -> None:
+        panel = self._model_view
+        if panel._busy or self.docs.jobs.is_busy:
+            return
+        original = None
+        if panel.model_shape[0]:
+            current, error = panel.to_request()
+            if current is None:
+                self._status_message(error)
+                return
+            if resize:
+                original = current
+        setup = TableSetup(self, original)
+        try:
+            if not setup.exec() or setup.request is None:
+                return
+            if original is None:
+                self.docs.new_linear(setup.request)
+            elif original != setup.request:
+                panel.resize_request(setup.request)
+        finally:
+            setup.deleteLater()
+
     def _connect(self) -> None:
         # Use the same asynchronous submission and persistence paths in both layouts.
         panel = cast(WorkspaceModel, self._model_view)
+        panel.blank.clicked.connect(self._setup_table)
+        panel.new_table.clicked.connect(self._setup_table)
+        panel.resize_table.clicked.connect(lambda: self._setup_table(resize=True))
         panel.production.clicked.connect(self._production_example.trigger)
         panel.pump.clicked.connect(self._pump_action.trigger)
         panel.from_csv.clicked.connect(lambda: self._switch_pane("import"))
@@ -1424,6 +1466,8 @@ class WorkspaceWindow(MainWindow):
     def _refresh_motion(self) -> None:
         pause = self._quiet_charts.isChecked() and self._vm.pane in ("run", "dynamics", "model")
         self._mark.animate(self._motion.isChecked() and not pause)
+        if hasattr(self, "review"):
+            self.review.signal.orbit.animate(self._motion.isChecked() and not pause)
 
     def _sync_orbit(self) -> None:
         home = (
@@ -1581,6 +1625,10 @@ class WorkspaceWindow(MainWindow):
             self._tabs[key].setIconSize(QSize(18, 18))
         self._theme_button.setIcon(_rail_icon("\ue706", palette["ws_rail_fg"]))
         self._model_button.setIcon(_model_icon(palette))
+        if hasattr(self, "review"):
+            self.review.model.setIcon(self._model_button.icon())
+            self.review.signal.orbit.colors = palette
+            self.review.signal.orbit.update()
         for action, glyph in (
             (self._studio.open_file, "\ue8e5"),
             (self._studio.save_file, "\ue74e"),

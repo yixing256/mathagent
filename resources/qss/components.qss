@@ -360,11 +360,70 @@ QStackedWidget#paneStack { background: transparent; border: none; }
 }
 #workspaceShell #reviewBall:hover { background: @ws_accent@; }
 #workspaceShell #reviewGlass {
-    background: @ws_assistant_surface@; border: 1px solid @ws_trace@;
-    border-radius: 17px;
+    background: @ws_paper@; border: 1px solid @ws_trace@; border-radius: 14px;
 }
 #workspaceShell #reviewGlass QLabel, #workspaceShell #reviewTranscript {
     background: transparent; color: @ws_ink@; border: 0px;
 }
 #workspaceShell #reviewGlass QPushButton { padding: 5px 9px; border-radius: 7px; }
-#workspaceShell #reviewGlass #reviewSend { background: @ws_accent@; color: @ws_canvas@; }
+#workspaceShell #reviewGlass #reviewTitle { color: @ws_accent@; font-weight: 600; }
+#workspaceShell #reviewGlass #reviewContext, #workspaceShell #reviewGlass #reviewPrompt {
+    color: @ws_muted@; font-size: @fs_small@;
+}
+#workspaceShell #reviewGlass #reviewSignal {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 @ws_rail@, stop:0.65 @ws_canvas@, stop:1 @ws_active@);
+    border: 1px solid @ws_line@; border-radius: 9px;
+}
+#workspaceShell #reviewGlass #reviewProvider { color: @ws_accent@; font-weight: 600; }
+#workspaceShell #reviewGlass #reviewNotice {
+    border-left: 2px solid @ws_orbit_start@; padding: 2px 7px; color: @ws_muted@; font-size: @fs_small@;
+}
+#workspaceShell #reviewGlass #reviewInput {
+    background: @ws_canvas@; border: 1px solid @ws_line@; border-radius: 8px; padding: 8px;
+}
+#workspaceShell #reviewGlass #reviewInput:focus { border-color: @ws_accent@; }
+#workspaceShell #reviewGlass #reviewModel {
+    color: @ws_accent@; background: @ws_active@; padding: 6px 23px 6px 9px;
+}
+#workspaceShell #reviewGlass #reviewMode {
+    border-radius: 7px; padding: 6px 9px; background: @ws_rail@; combobox-popup: 0;
+}
+#workspaceShell #reviewGlass #reviewMode::down-arrow { image: none; }
+#workspaceShell #reviewChoices {
+    color: @ws_ink@; background: @ws_rail@; border: 1px solid @ws_trace@;
+    selection-background-color: @ws_active@; selection-color: @ws_accent@;
+}
+#workspaceShell QComboBox#reviewMode QFrame { background: @ws_rail@; border: none; }
+#workspaceShell #reviewGlass #reviewSend {
+    background: @ws_accent@; color: @ws_on_accent@; font-weight: 600; padding: 6px 12px;
+}
+#workspaceShell #reviewGlass #reviewSend:hover { background: @ws_trace@; }
+#workspaceShell QMenu#modelSelection {
+    background: @ws_rail@; border: 1px solid @ws_trace@; padding: 5px;
+}
+#workspaceShell QMenu#modelSelection::item {
+    background: transparent; color: @ws_ink@; border-radius: 5px;
+    padding: 9px 20px 9px 30px; border-left: 2px solid transparent;
+}
+#workspaceShell QMenu#modelSelection::item:checked {
+    background: @ws_active@; color: @ws_accent@; border-left-color: @ws_accent@;
+}
+#workspaceShell QMenu#modelSelection::item:selected {
+    background: @ws_line@; color: @ws_ink@; border-left-color: @ws_orbit_start@;
+}
+#workspaceShell QMenu#modelSelection::separator { background: @ws_line@; height: 1px; }
+#workspaceShell #chatArchive, #workspaceShell #editPreview, #workspaceShell #linearSetup { background: @ws_canvas@; }
+#workspaceShell #linearSetup QSpinBox { color: @ws_ink@; background: @ws_paper@; border: 1px solid @ws_line@; }
+#workspaceShell #linearSetup QSpinBox:focus { border-color: @ws_accent@; }
+#chatArchive #archiveText, #workspaceShell #chatArchive QListWidget {
+    background: @ws_rail@; color: @ws_ink@; border: 1px solid @ws_line@;
+    border-radius: @ws_radius@; selection-background-color: @ws_active@;
+}
+#workspaceShell #chatArchive QListWidget::item { padding: 12px 10px; border: 1px solid transparent; }
+#workspaceShell #chatArchive QListWidget::item:hover { background: @ws_paper@; }
+#workspaceShell #chatArchive QListWidget::item:selected {
+    background: @ws_active@; color: @ws_accent@; border-color: @ws_trace@;
+}
+#workspaceShell #chatArchive QListWidget:focus, #chatArchive #archiveText:focus {
+    border-color: @ws_accent@;
+}

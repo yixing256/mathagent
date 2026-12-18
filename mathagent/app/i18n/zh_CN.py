@@ -187,3 +187,17 @@ CONTROL_RESULT_HINT = "可直接回复新目标，或输入 Kp、Ki、Kd。"
 CONTROL_ASSUMPTION = "未指定参数采用示例值，仅用于仿真。"
 CONTROL_PROGRESS = "已生成模型，正在本机求解。"
 REMOTE_PROGRESS = "已建好模型，正在本机求解。可在「搭建」中调整参数。"
+CHAT_KEYS = "Enter 发送    Shift+Enter 换行"
+REVIEW_WELCOME = "可以问我参数含义、约束条件或运行结果"
+REVIEW_TUNE = {
+    "linear": "分析系数和约束，调整请选「模型修改」",
+    "integer": "分析整数约束，调整请选「模型修改」",
+    "nonlinear": "可调初值，改边界请选「模型修改」",
+    "fit": "可调初值，改公式请选「模型修改」",
+    "dynamic": "PID 模式可试调增益，保留对象和限幅",
+}
+REVIEW_EDIT = "仅本轮可改边界、约束和目标，试算后确认"
+REVIEW_EDIT_FIT = "仅本轮可改初值、边界和公式，保留样本"
+REVIEW_EDIT_PID = "仅限 PID 增益，修改对象请用建模助手"
+REVIEW_AUTO = "保持原始条件，寻找更优方案"
+REVIEW_MODE = "本轮权限。模型修改仅限本次，发送后恢复普通调参。"

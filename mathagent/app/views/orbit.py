@@ -40,7 +40,7 @@ class Orbit(QWidget):
         self.colors = tokens_for("dark")
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.timer = QTimer(self)
-        self.timer.setInterval(68 if compact else 40)
+        self.timer.setInterval(50 if compact else 40)
         self.timer.timeout.connect(self.update)
         self.moving = True
         self.phase = 0.0
@@ -74,7 +74,8 @@ class Orbit(QWidget):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         if self.timer.isActive():
-            self.phase = monotonic() % 60 * tau / 60
+            period = 12 if self.compact else 60
+            self.phase = monotonic() % period * tau / period
         t = self.phase
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -111,6 +112,22 @@ class Orbit(QWidget):
             p.setPen(pen)
             p.setOpacity(0.73 + 0.26 * (0.5 + 0.5 * cos(7 * t - 4 * offset)))
             p.drawPolyline(line)
+        if self.compact:
+            # Follow the deformed centre line so the highlight stays on the ribbon.
+            u = 2 * t
+            x = cos(u)
+            point = QPointF(0.94 * x, 1.20 * x * sin(u) + 0.03 * x * sin(4 * t))
+            light = QColor(self.colors["ws_trace"])
+            halo = QRadialGradient(point, 0.22)
+            halo.setColorAt(0, light.lighter(155))
+            light.setAlpha(0)
+            halo.setColorAt(1, light)
+            p.setOpacity(1)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(halo)
+            p.drawEllipse(point, 0.22, 0.22)
+            p.setBrush(QColor(self.colors["ws_trace"]).lighter(165))
+            p.drawEllipse(point, 0.055, 0.055)
         p.end()
 
 

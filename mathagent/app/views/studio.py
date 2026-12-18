@@ -18,7 +18,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMenu,
     QMessageBox,
-    QPlainTextEdit,
     QPushButton,
     QSplitter,
     QStackedWidget,
@@ -42,7 +41,7 @@ from mathagent.app.views.assistant_panel import (
 )
 from mathagent.app.views.model_builder import ModelBuilder
 from mathagent.app.views.script_editor import STARTERS, BlankSheet, Editor, button, label
-from mathagent.app.views.widgets import set_property
+from mathagent.app.views.widgets import ChatInput, set_property
 from mathagent.core.contracts import JsonObject, new_id
 from mathagent.core.dynamic_types import TimeResponse
 from mathagent.core.fit_types import CurveFitProblem, FitPlot, FitSolution
@@ -59,13 +58,14 @@ from mathagent.services.model_script import (
 from mathagent.services.model_templates.blueprint import Blueprint, new_blueprint, read_blueprint
 from mathagent.services.providers import Connection
 from mathagent.services.resources import Theme, tokens_for
+from mathagent.services.solve_feedback import solve_hint
 from mathagent.viz.fit_chart import FitChart
 from mathagent.viz.result_plot import BarChart, value_series
 from mathagent.viz.time_response import TimeResponseChart
 
 
 class Studio(QWidget):
-    prompt: QPlainTextEdit
+    prompt: ChatInput
     attach: QCheckBox
     feedback: QLabel
     trace: RunTrace
@@ -88,6 +88,7 @@ class Studio(QWidget):
         self._last_request = ""
         self._last_input = ""
         self._previous: tuple[str, str, JsonObject] | None = None
+        self._edited_in_place = False
         self._question = ""
         self.setObjectName("studio")
         self.jobs = WorkbenchJobs(self)
@@ -150,7 +151,7 @@ class Studio(QWidget):
         self.execute.setToolTip("运行模型 · Ctrl+Enter")
         toolbar.addWidget(self.validate)
         toolbar.addWidget(self.execute)
-        self.toggle = button("AI 助手", self._toggle, "assistantToggle")
+        self.toggle = button("建模助手", self._toggle, "assistantToggle")
         self.toggle.setCheckable(True)
         self.toggle.setChecked(True)
         toolbar.addWidget(self.toggle)
@@ -289,7 +290,8 @@ class Studio(QWidget):
         frame.setObjectName("consoleBar")
         layout = QVBoxLayout(frame)
         layout.setSpacing(4)
-        layout.setContentsMargins(14, 8, 14, 9)
+        layout.setContentsMargins(14, 8, 62, 9)
+        frame.setMinimumHeight(46)
         self.output = label("", "studioMessage")
         self.output.setWordWrap(True)
         self.output.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -364,15 +366,17 @@ class Studio(QWidget):
         composer.setObjectName("chatComposer")
         compose = QVBoxLayout(composer)
         compose.setContentsMargins(10, 8, 10, 10)
-        self.prompt = QPlainTextEdit()
+        self.prompt = ChatInput()
         self.prompt.setObjectName("assistantPrompt")
         self.prompt.setAccessibleName("一句话建模")
         self.prompt.setPlaceholderText("例如，帮我建一个电机 PID")
+        self.prompt.setToolTip(T.CHAT_KEYS)
         self.prompt.setFixedHeight(62)
         compose.addWidget(self.prompt)
         actions = QHBoxLayout()
-        self.attach = QCheckBox("附带当前模型")
-        self.attach.setToolTip("发送完整的当前模型文档，供 AI 继续修改")
+        self.attach = QCheckBox("修改当前模型")
+        self.attach.toggled.connect(self._update_send)
+        self.attach.setToolTip("仅本次发送模型全文，先检查修改差异与本机试算结果，再决定是否应用")
         actions.addWidget(self.attach)
         actions.addStretch()
         self.send = button("生成并运行", self.generate, "focalAction")
@@ -381,6 +385,7 @@ class Studio(QWidget):
         actions.addWidget(self.stop)
         actions.addWidget(self.send)
         self.prompt.textChanged.connect(self._update_send)
+        self.prompt.submitted.connect(self.send.click)
         compose.addLayout(actions)
         layout.addWidget(composer)
         links = QHBoxLayout()
@@ -392,7 +397,8 @@ class Studio(QWidget):
         links.addWidget(self.recall)
         links.addStretch()
         links.addWidget(self.revert)
-        self.key_hint = label("Ctrl+Enter  发送      Ctrl+L  切换侧栏")
+        self.key_hint = label(T.CHAT_KEYS)
+        self.toggle.setToolTip("切换建模助手    Ctrl+L")
         links.addWidget(self.key_hint)
         layout.addLayout(links)
         self.drawer_pages.addWidget(pane)
@@ -421,6 +427,10 @@ class Studio(QWidget):
         self.prompt.setFocus()
 
     def _update_send(self) -> None:
+        self.send.setText("预览修改" if self.attach.isChecked() else "生成并运行")
+        self.send.setToolTip(
+            "在副本上试算，确认后再应用并运行" if self.attach.isChecked() else T.ASSISTANT_HINT
+        )
         self.send.setEnabled(not self._busy and bool(self.prompt.toPlainText().strip()))
 
     def remember_question(self, text: str) -> None:
@@ -437,8 +447,20 @@ class Studio(QWidget):
     def _revert(self) -> None:
         if self._previous is None or self._busy:
             return
-        self.load(*self._previous)
+        if self._edited_in_place:
+            source, _, snapshot = self._previous
+            self.revise(source, snapshot)
+            self._page(self.editor)
+        else:
+            self.load(*self._previous)
         self.log("已恢复生成前的模型源码，可切回搭建视图或重新运行。")
+
+    def revise(self, source: str, snapshot: JsonObject) -> None:
+        """One undoable editor transaction, preserving the document's identity."""
+        self.builder.reset_history()
+        self.editor.replace_text(source)
+        self.snapshot = snapshot
+        self._followup = ""
 
     def _clear_chat(self) -> None:
         self._question = ""
@@ -927,11 +949,13 @@ class Studio(QWidget):
         elif solution.solve_status not in ("optimal", "local_converged", "fitted"):
             self.charts.hide()
             self.result_title.setText("模型字段")
-            self.fail(
-                " · ".join(
-                    [str(solution.solve_status), *(issue.message for issue in solution.issues)]
-                )
-            )
+            message = solve_hint(solution.solve_status)
+            self.log(message)
+            if self.solving_proposal:
+                self.solving_proposal = False
+                self.trace.finish(message)
+                self._message("本机求解", message)
+                self.feedback.setText("可调整条件后重新运行。")
             return
         else:
             if isinstance(solution, FitSolution):
@@ -967,7 +991,7 @@ class Studio(QWidget):
                     f"{k} = {v:.6g}" for k, v in solution.parameters.items()
                 )
             self._message("本机求解", message)
-            hint = "勾选「附带当前模型」可继续调整。"
+            hint = "勾选「修改当前模型」可继续调整。"
             if self.snapshot.get("skill") == "fit_samples":
                 hint = "点击「粘贴拟合数据」可更换样本。"
             self.feedback.setText(T.CONTROL_RESULT_HINT if skill else hint)

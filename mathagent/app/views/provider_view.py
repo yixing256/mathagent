@@ -21,11 +21,13 @@ from PySide6.QtWidgets import (
     QPushButton,
     QVBoxLayout,
     QWidget,
+    QWidgetAction,
 )
 
 from mathagent.app.i18n import zh_CN as T
 from mathagent.app.services_bridge import WorkbenchJobs
 from mathagent.app.views.navigation import Chevron
+from mathagent.app.views.orbit import SkyBand
 from mathagent.app.views.widgets import set_property
 from mathagent.services.providers import (
     LEGACY,
@@ -97,14 +99,40 @@ class ModelPicker(QMenu):
     def __init__(self, settings: QSettings, parent: QWidget) -> None:
         super().__init__(parent)
         self.settings = settings
+        self.setObjectName("modelSelection")
+        self.setAccessibleName("选择 AI 模型")
+        self.setToolTipsVisible(True)
         self.aboutToShow.connect(self.populate)
 
     def populate(self) -> None:
         self.clear()
         current = saved_connection(self.settings)
+        header = QWidgetAction(self)
+        panel = QWidget()
+        panel.setMinimumWidth(298)
+        row = QHBoxLayout(panel)
+        row.setContentsMargins(12, 0, 6, 0)
+        title = QLabel("选择 AI 模型")
+        title.setObjectName("inspectorSection")
+        row.addWidget(title)
+        band = SkyBand()
+        band.setFixedHeight(38)
+        row.addWidget(band, 1)
+        header.setDefaultWidget(panel)
+        header.setEnabled(False)
+        self.addAction(header)
+        metrics = self.fontMetrics()
         for entry in connections(self.settings):
-            for model in model_names(self.settings, entry):
-                action = self.addAction(model + "     ·     " + entry.label)
+            models = model_names(self.settings, entry)
+            if not models:
+                continue
+            self.addSeparator()
+            for model in models:
+                name = metrics.elidedText(model, Qt.TextElideMode.ElideMiddle, 185)
+                provider = metrics.elidedText(entry.label, Qt.TextElideMode.ElideRight, 95)
+                action = self.addAction(f"{name}\t{provider}".replace("&", "&&"))
+                if name != model or provider != entry.label:
+                    action.setToolTip(f"{model}    ·    {entry.label}")
                 action.setCheckable(True)
                 action.setChecked(
                     current.name == entry.name

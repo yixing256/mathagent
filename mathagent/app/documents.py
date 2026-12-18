@@ -30,6 +30,7 @@ from mathagent.core.lp_types import Problem
 from mathagent.services.documents import dynamic_source, linear_request, linear_source, undo_source
 from mathagent.services.model_script import parse_script
 from mathagent.services.project_file import ProjectFile
+from mathagent.services.solve_service import SolveRequest
 
 if TYPE_CHECKING:
     from mathagent.app.workspace_window import WorkspaceWindow
@@ -284,6 +285,16 @@ class Documents(QObject):
             return
         self.replace_source(dynamic_source(model), "dynamics", "dynamic")
 
+    def new_linear(self, request: SolveRequest) -> None:
+        self._store_linear(request, new=True)
+        self.muted = True
+        try:
+            self.w._model_view.set_model_request(request)
+        finally:
+            self.muted = False
+        self.record()
+        self.w.review.sync()
+
     def linear_edit(self) -> None:
         if self.muted or self.w._vm.pane != "model" or not self.w._model_view.model_shape[0]:
             return
@@ -293,13 +304,21 @@ class Documents(QObject):
             self.edit_serial += 1
             self.mark()
             return
-        if request:
-            entry = self.replace_source(linear_source(request), "model", "linear")
-            entry.extra = {
-                "units": [v.unit for v in request.variables],
-                "constraints": [c.id for c in request.constraints],
-                "objective_unit": request.objective_unit,
-            }
+        self._store_linear(request)
+
+    def _store_linear(self, request: SolveRequest, *, new: bool = False) -> None:
+        before = self.revision_key()
+        entry = self.replace_source(linear_source(request), "model", "linear", new=new)
+        extra: JsonObject = {
+            "units": [v.unit for v in request.variables],
+            "constraints": [c.id for c in request.constraints],
+            "constraint_units": [c.unit for c in request.constraints],
+            "objective_unit": request.objective_unit,
+        }
+        if before == (entry.key, entry.revision) and entry.extra != extra:
+            entry.revision += 1
+            self.bound["model"] = (entry.key, entry.revision)
+        entry.extra = extra
 
     def revision_key(self) -> tuple[str, int] | None:
         m = self.book.current

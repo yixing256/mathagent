@@ -44,6 +44,7 @@ from mathagent.services.model_codec import AnySolution
 from mathagent.services.modeling import ModelProposal
 from mathagent.services.project_store import ProjectExistsError, ProjectStore
 from mathagent.services.resources import load_stylesheet, tokens_for
+from mathagent.services.solve_feedback import status_label
 from mathagent.services.solve_service import SolveRequest
 
 SETTINGS_ORG = "MathAgent"
@@ -396,7 +397,7 @@ class MainWindow(QMainWindow):
         message = (
             T.RUN_OK
             if solution.solve_status in {"optimal", "local_converged", "fitted"}
-            else str(solution.solve_status)
+            else status_label(solution.solve_status)
         )
         self._model_view.set_modeling_message(message)
         self._vm.set_status("done", message)

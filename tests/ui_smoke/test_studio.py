@@ -67,6 +67,110 @@ def wait_record(window, qtbot, count):
     return results.selected_record
 
 
+@pytest.mark.parametrize("approve", [True, False, None])
+def test_review_attached_edit(studio_window, qtbot, monkeypatch, approve):
+    w = studio_window
+    studio = w._studio
+    source = list(EXAMPLES.values())[1]
+    studio.load(source, "生产", named=True)
+    current = w.docs.book.current
+    bound = 100 if approve is not None else -1
+    changed = source.replace("120, 150", f"{bound}, 150")
+    from dataclasses import replace
+
+    from mathagent.ai.client import LLMClient
+    from mathagent.ai.profiles import OPENAI_COMPATIBLE
+    from PySide6.QtWidgets import QDialog, QPlainTextEdit
+
+    calls = []
+    client = LLMClient(
+        replace(OPENAI_COMPATIBLE, default_model="fixture"),
+        transport_returning(stream(json.dumps({"model": changed})), calls=calls),
+        FAKE_ENV,
+    )
+    monkeypatch.setattr("mathagent.services.script_assistant.provider_client", lambda _: client)
+    previews = []
+
+    def confirm(dialog):
+        assert studio.editor.toPlainText() == source and w._run_count == 0
+        dialog.show()
+        previews.append(dialog.findChild(QPlainTextEdit).toPlainText())
+        if folder := os.getenv("MATHAGENT_STUDIO_EVIDENCE"):
+            assert dialog.grab().save(str(Path(folder) / "confirm-edit.png"))
+        caption = "应用并运行" if approve else "保留原模型"
+        next(b for b in dialog.findChildren(QPushButton) if b.text() == caption).click()
+        return dialog.result()
+
+    monkeypatch.setattr(QDialog, "exec", confirm)
+    studio.attach.setChecked(True)
+    studio.prompt.setPlainText(f"将第一条约束上限改为{bound}")
+    studio.send.click()
+    qtbot.waitUntil(lambda: not studio.jobs.is_busy)
+    if approve is None:
+        assert not previews and not w._run_count and current.source == source
+        assert "无可行解" in studio.output.text()
+        return
+    assert "试算结果" in previews[0] and "2750" in previews[0]
+    assert "100, 150" in previews[0] and not studio.attach.isChecked()
+    assert source in json.loads(json.loads(calls[0]["body"])["messages"][-1]["content"])["当前模型"]
+    if approve:
+        wait_record(w, qtbot, 1)
+        assert current.source == changed
+        studio.revert.click()
+    assert w.docs.book.current is current and len(w.docs.book.models) == 1
+    assert current.source == studio.editor.toPlainText() == source
+    assert w._run_count == int(approve)
+
+
+def test_five_variable_result_panel(studio_window, qtbot):
+    w = studio_window
+    v = w._studio
+    v.load(
+        """kind = "nonlinear"
+direction = "min"
+objective = "(p1-23.5462185)**2 + (p2-9.45378151)**2 + (t-78.2492177)**2 + (r-0.02)**2 + (s-20)**2"
+[variables]
+p1 = [23.5462185, 1, 30]
+p2 = [9.45378151, 1, 30]
+t = [78.2492177, 0, 100]
+r = [0.02, 0, 1]
+s = [20, 0, 20]""",
+        "五变量结果校验",
+    )
+    v.execute.click()
+    wait_record(w, qtbot, 1)
+    assert v.bars.isVisible()
+    assert v.bars._series.labels == ("p1", "p2", "t", "r", "s")
+    assert v.bars._series.values == pytest.approx([23.5462185, 9.45378151, 78.2492177, 0.02, 20])
+    capture(w, qtbot, "five-bars")
+
+
+def test_infeasible_feedback(studio_window, qtbot):
+    w = studio_window
+    view = w._studio
+    view.load(list(EXAMPLES.values())[1].replace("120, 150", "-1, 150"), "冲突约束")
+    view.execute.click()
+    wait_record(w, qtbot, 1)
+    for label in (view.output, w._results_view._message, w._results_view._pill):
+        assert "无可行解" in label.text()
+        assert "infeasible" not in label.text().lower()
+        assert "HiGHS" not in label.text()
+        assert label.property("state") != "bad"
+    assert "约束" in view.output.text()
+
+
+def test_dialog_choices(studio_window):
+    from PySide6.QtWidgets import QMessageBox
+
+    box = QMessageBox(studio_window)
+    buttons = QMessageBox.StandardButton
+    box.setStandardButtons(
+        buttons.Yes | buttons.No | buttons.Cancel | buttons.Save | buttons.Discard
+    )
+    for button in box.buttons():
+        assert any("\u4e00" <= c <= "\u9fff" for c in button.text()), button.text()
+
+
 def test_thinking_in_workbench(studio_window, qtbot, monkeypatch):
     window = studio_window
     view = window._studio

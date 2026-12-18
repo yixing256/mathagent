@@ -48,6 +48,7 @@ from mathagent.services.model_codec import AnySolution, decode_model, decode_sol
 from mathagent.services.model_script import fit_plot
 from mathagent.services.project_store import ProjectStore
 from mathagent.services.solution_view import run_from_solution
+from mathagent.services.solve_feedback import solve_hint, status_label
 from mathagent.viz.fit_chart import FitChart
 from mathagent.viz.result_plot import BarChart, BarSeries, save_png, value_series
 from mathagent.viz.time_response import TimeResponseChart
@@ -316,9 +317,10 @@ class ResultsView(QWidget):
             record, solution, self._summary, plot = data
             self._record = record
             if solution is None:
-                self._message.setText(record.error or record.status)
-                self._set_pill(self._pill, record.status, "warn")
-                self._set_kpi(self._kpi_status, record.status)
+                label = status_label(record.status)
+                self._message.setText(record.error or label)
+                self._set_pill(self._pill, label, "warn")
+                self._set_kpi(self._kpi_status, label)
             else:
                 self.set_solution(run_id, solution)
                 if plot:
@@ -429,16 +431,8 @@ class ResultsView(QWidget):
             values = solution.values
             diagnostics = solution.diagnostics
         self._set_kpi(self._kpi_objective, _fmt(objective) if valid else "—")
-        status = {
-            "optimal": "最优解",
-            "fitted": "拟合完成",
-            "local_converged": "局部收敛",
-            "infeasible": "不可行",
-            "unbounded": "无界",
-        }
-        self._set_kpi(
-            self._kpi_status, status.get(str(solution.solve_status), str(solution.solve_status))
-        )
+        label = status_label(solution.solve_status)
+        self._set_kpi(self._kpi_status, label)
         self._set_kpi(self._kpi_iter, _fmt(solution.metrics.iterations))
         violation = solution.max_violation if isinstance(solution, Solution) else None
         self._set_kpi(self._kpi_violation, _fmt(violation))
@@ -453,10 +447,9 @@ class ResultsView(QWidget):
             set_property(self._message, "state", "ok")
             self._set_pill(self._pill, T.STATUS_DONE, "ok")
         else:
-            text = T.RUN_NO_OPTIMAL.format(status=solution.solve_status)
-            self._message.setText(" · ".join([text, *(issue.message for issue in solution.issues)]))
+            self._message.setText(solve_hint(solution.solve_status))
             set_property(self._message, "state", "warn")
-            self._set_pill(self._pill, str(solution.solve_status), "warn")
+            self._set_pill(self._pill, label, "warn")
 
     def _set_response_layout(self, dynamic: bool) -> None:
         self._fit_chart.hide()

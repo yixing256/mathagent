@@ -74,9 +74,6 @@ class BarChart(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         width, height = self.width(), self.height()
-        left, right, top, bottom = 72, 16, 21, 44
-        plot_w, plot_h = max(1, width - left - right), max(1, height - top - bottom)
-
         if not self._series.values:
             painter.setPen(self._muted)
             painter.drawText(
@@ -89,6 +86,11 @@ class BarChart(QWidget):
         scale = max(abs(value) for value in self._series.values) or 1.0
         lower = min(0.0, min(self._series.values) / scale)
         upper = max(0.0, max(self._series.values) / scale)
+        metrics = painter.fontMetrics()
+        line = max(18, metrics.height())
+        left, right, top = 72, 16, line + 3
+        bottom = 2 * line + 8 + (line if lower < 0 else 0)
+        plot_w, plot_h = max(1, width - left - right), max(1, height - top - bottom)
         if upper == lower:
             upper = 1.0
         span = upper - lower
@@ -102,7 +104,7 @@ class BarChart(QWidget):
             y = top + plot_h * step / 4
             value = (upper - span * step / 4) * scale
             painter.drawText(
-                QRectF(0, y - 9, left - 6, 18),
+                QRectF(0, y - line / 2, left - 6, line),
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                 f"{value:.2g}",
             )
@@ -110,7 +112,8 @@ class BarChart(QWidget):
         count = len(self._series.values)
         group = plot_w / count
         bar_w = min(48.0, group * 0.55)
-        label_step = max(1, int(82 / group) + 1)
+        # Reserve actual text widths. Never move edge labels towards another bar.
+        next_left = float(left)
         for index, value in enumerate(self._series.values):
             center = left + (index + 0.5) * group
             endpoint = baseline - (value / scale) / span * plot_h
@@ -121,29 +124,35 @@ class BarChart(QWidget):
             gradient.setColorAt(0.0, self._brand)
             gradient.setColorAt(1.0, self._violet)
             painter.fillRect(QRectF(x, bar_top, bar_w, bar_h), gradient)
-            if index % label_step:
+            if center <= next_left:
                 continue
-            slot = min(group * label_step, plot_w)
-            label_x = max(left, min(center - slot / 2, left + plot_w - slot))
+            number = f"{value:.4g}"
+            name = self._series.labels[index]
+            slot = max(
+                metrics.horizontalAdvance(number) + 4,
+                min(max(group - 2, 32), metrics.horizontalAdvance(name) + 4),
+            )
+            label_x = center - slot / 2
+            if label_x < next_left or center + slot / 2 > width:
+                continue
+            next_left = center + slot / 2 + 2
             painter.setPen(self._ink)
             painter.drawText(
-                QRectF(label_x, max(0, endpoint - 19 if value >= 0 else endpoint), slot, 18),
+                QRectF(label_x, endpoint - line - 1 if value >= 0 else endpoint, slot, line),
                 Qt.AlignmentFlag.AlignCenter,
-                f"{value:.4g}",
+                number,
             )
             painter.setPen(self._muted)
             painter.drawText(
-                QRectF(label_x, top + plot_h + 2, slot, 20),
+                QRectF(label_x, height - 2 * line - 6, slot, line),
                 Qt.AlignmentFlag.AlignCenter,
-                painter.fontMetrics().elidedText(
-                    self._series.labels[index], Qt.TextElideMode.ElideMiddle, int(slot) - 5
-                ),
+                painter.fontMetrics().elidedText(name, Qt.TextElideMode.ElideMiddle, int(slot) - 2),
             )
 
         painter.setPen(self._muted)
         unit = self._series.unit or "取值"
         painter.drawText(
-            QRectF(0, height - 16, width, 16),
+            QRectF(0, height - line, width, line),
             Qt.AlignmentFlag.AlignCenter,
             f"变量  /  {unit}",
         )

@@ -20,125 +20,36 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QKeyEvent, QKeySequence, QMouseEvent, QShortcut
+from PySide6.QtGui import QKeySequence, QMouseEvent, QShortcut
 from PySide6.QtWidgets import (
-    QDialog,
-    QFileDialog,
+    QCheckBox,
     QFrame,
     QHBoxLayout,
     QInputDialog,
     QLabel,
-    QLineEdit,
-    QListWidget,
-    QMessageBox,
-    QPlainTextEdit,
     QPushButton,
     QTextBrowser,
     QVBoxLayout,
 )
 
+from mathagent.app.i18n import zh_CN as T
 from mathagent.app.services_bridge import WorkbenchJobs
+from mathagent.app.views.chat_archive import Archive
+from mathagent.app.views.review_controls import ModelSignal, PermissionPicker
+from mathagent.app.views.trial_preview import change_lines, score_lines
+from mathagent.app.views.widgets import ChatInput
 from mathagent.core.book import Draft, family
 from mathagent.core.contracts import RunRecord
-from mathagent.services.chats import Chats, Thread, clean
+from mathagent.services.chats import Chats, Thread
 from mathagent.services.project_file import ProjectFile
 from mathagent.services.providers import provider_client
+from mathagent.services.review_context import run_summary, table_preview
 from mathagent.services.review_mcp import ReviewServer, answer, available
-from mathagent.services.trials import Trials, revision
+from mathagent.services.trials import Permission, Trials, revision
 from mathagent.viz.time_response import TimeResponseChart
 
 if TYPE_CHECKING:
     from mathagent.app.workspace_window import WorkspaceWindow
-
-
-class Archive(QDialog):
-    def __init__(self, owner: Assistant, studio: bool) -> None:
-        super().__init__(owner.w)
-        self.owner = owner
-        self.db = owner.db
-        self.studio = studio
-        self.scope = owner.conversation(studio).scope
-        self.setWindowTitle(("建模助手" if studio else "分析助手") + " · 本机对话")
-        self.resize(690, 430)
-        root = QVBoxLayout(self)
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("搜索标题或对话内容")
-        root.addWidget(self.search)
-        row = QHBoxLayout()
-        self.listing = QListWidget()
-        self.viewer = QTextBrowser()
-        self.viewer.setOpenLinks(False)
-        row.addWidget(self.listing, 2)
-        row.addWidget(self.viewer, 3)
-        root.addLayout(row)
-        actions = QHBoxLayout()
-        root.addLayout(actions)
-        for name, fn in [
-            ("继续对话", self.resume),
-            ("改名", self.rename),
-            ("导出所选…", self.export),
-            ("删除…", self.remove),
-        ]:
-            button = QPushButton(name)
-            button.clicked.connect(fn)
-            actions.addWidget(button)
-        self.item: Thread | None = None
-        self.search.textChanged.connect(self.refresh)
-        self.listing.currentRowChanged.connect(self.select)
-        self.refresh()
-
-    def refresh(self) -> None:
-        self.listing.clear()
-        self.items = self.db.listing(self.scope, self.search.text())
-        for _, title, date in self.items:
-            self.listing.addItem(title + "\n" + date[:16])
-        self.listing.setCurrentRow(0)
-        if not self.items:
-            self.viewer.setPlainText("当前模型暂无匹配的本机对话。")
-
-    def select(self, i: int) -> None:
-        self.item = None
-        if i >= 0:
-            self.item = self.db.load(self.scope, self.items[i][0])
-            self.viewer.setPlainText(transcript(self.item))
-
-    def resume(self) -> None:
-        if self.item and self.owner.conversation(self.studio).scope == self.item.scope:
-            self.owner.resume(self.item, self.studio)
-            self.accept()
-
-    def rename(self) -> None:
-        if self.item:
-            name, ok = QInputDialog.getText(self, "重命名", "对话标题", text=self.item.title)
-            if ok and clean(name):
-                self.item.title = clean(name)[:80]
-                self.db.save(self.item)
-                current = self.owner.conversation(self.studio)
-                if self.item.key == current.key:
-                    current.title = self.item.title
-                self.refresh()
-
-    def export(self) -> None:
-        if self.item:
-            name = QFileDialog.getSaveFileName(self, "仅导出本次对话", "对话.txt", "文本 (*.txt)")[
-                0
-            ]
-            if name:
-                try:
-                    self.item.export(Path(name))
-                except (OSError, ValueError) as error:
-                    QMessageBox.warning(self, "导出失败", str(error))
-
-    def remove(self) -> None:
-        if (
-            self.item
-            and QMessageBox.question(self, "删除本机对话", "删除所选对话？此操作无法撤销。")
-            == QMessageBox.StandardButton.Yes
-        ):
-            self.db.delete(self.scope, self.item.key)
-            if self.owner.conversation(self.studio).key == self.item.key:
-                self.owner.resume(Thread(self.scope), self.studio)
-            self.refresh()
 
 
 def transcript(thread: Thread) -> str:
@@ -171,7 +82,7 @@ class Assistant(QObject):
         self.ball = QPushButton("✦", self.parent_widget)
         self.ball.setObjectName("reviewBall")
         self.ball.setFixedSize(44, 44)
-        self.ball.setToolTip("AI 分析助手   ·   可拖动   Alt+J")
+        self.ball.setToolTip("AI 助手  ·  询问模型、调整参数    Alt+J    可拖动")
         self.ball.setAccessibleName("AI 分析助手")
         self.ball.clicked.connect(self.toggle)
         self.panel = QFrame(self.parent_widget)
@@ -179,9 +90,11 @@ class Assistant(QObject):
         self.panel.hide()
         self.ball.hide()
         rootbox = QVBoxLayout(self.panel)
-        rootbox.setContentsMargins(13, 9, 13, 12)
+        rootbox.setContentsMargins(14, 12, 14, 14)
+        rootbox.setSpacing(7)
         head = QHBoxLayout()
         self.title = QLabel("✦   分析助手")
+        self.title.setObjectName("reviewTitle")
         self.title.setTextFormat(Qt.TextFormat.PlainText)
         self.title.setCursor(Qt.CursorShape.SizeAllCursor)
         head.addWidget(self.title, 1)
@@ -196,10 +109,22 @@ class Assistant(QObject):
             head.addWidget(button)
         rootbox.addLayout(head)
         self.context = QLabel()
+        self.context.setObjectName("reviewContext")
         self.context.setMinimumWidth(0)
         self.context.setTextFormat(Qt.TextFormat.PlainText)
-        rootbox.addWidget(self.context)
+        context_row = QHBoxLayout()
+        context_row.addWidget(self.context, 1)
+        self.share = QCheckBox("附带页面数据")
+        self.share.setChecked(True)
+        self.share.setToolTip(
+            "发送时提供当前模型和运行摘要，数据页最多附带前五行。取消勾选后只发送对话。"
+        )
+        context_row.addWidget(self.share)
+        rootbox.addLayout(context_row)
+        self.signal = ModelSignal()
+        rootbox.addWidget(self.signal, 1)
         self.text = QTextBrowser()
+        self.text.hide()
         self.text.setOpenLinks(False)
         self.text.setObjectName("reviewTranscript")
         self.text.setMinimumHeight(58)
@@ -210,6 +135,7 @@ class Assistant(QObject):
         self.chart.hide()
         rootbox.addWidget(self.chart)
         self.notice = QLabel()
+        self.notice.setObjectName("reviewNotice")
         self.notice.setWordWrap(True)
         self.notice.setTextFormat(Qt.TextFormat.PlainText)
         self.notice.setMaximumHeight(62)
@@ -225,13 +151,19 @@ class Assistant(QObject):
             bar.addWidget(button)
         bar.addStretch()
         rootbox.addLayout(bar)
-        self.input = QPlainTextEdit()
+        self.input = ChatInput()
+        self.input.setObjectName("reviewInput")
+        self.input.setAccessibleName("向 AI 助手提问")
+        self.input.submitted.connect(self.submit)
         self.input.setFixedHeight(65)
-        self.input.setPlaceholderText("提问或描述目标    Enter 发送 · Shift+Enter 换行")
+        self.input.setPlaceholderText("提问或描述目标    " + T.CHAT_KEYS)
         rootbox.addWidget(self.input)
         footer = QHBoxLayout()
         self.model = QPushButton()
+        self.model.setObjectName("reviewModel")
+        self.model.setAccessibleName("切换 AI 模型")
         self.model.setMenu(w._picker)
+        self.mode = PermissionPicker()
         self.send = QPushButton("发送  ↗")
         self.send.setObjectName("reviewSend")
         self.send.clicked.connect(self.submit)
@@ -240,6 +172,7 @@ class Assistant(QObject):
         self.stop.hide()
         footer.addWidget(self.model)
         footer.addStretch()
+        footer.addWidget(self.mode)
         footer.addWidget(self.stop)
         footer.addWidget(self.send)
         rootbox.addLayout(footer)
@@ -248,18 +181,23 @@ class Assistant(QObject):
         self.dragged_panel = w._settings.contains("review/panel")
         self.offset = QPoint()
         self.enabled = False
-        self.expanded = False
+        self.expanded: bool = False
         self.focus_model: Draft | None = None
         self.run = ""
+        self.baseline = ""
         self.screen = ""
         self.reject()
         self.parent_widget.installEventFilter(self)
-        for obj in (self.ball, self.title, self.input):
+        for obj in (self.ball, self.title):
             obj.installEventFilter(self)
         QShortcut(QKeySequence("Alt+J"), w).activated.connect(self.toggle)
         esc = QShortcut(QKeySequence("Escape"), self.panel)
         esc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         esc.activated.connect(self.toggle)
+        self.share.toggled.connect(self.sync)
+        self.mode.activated.connect(self.sync)
+        w._studio.drawerChanged.connect(self.place)
+        w.compare.a.currentIndexChanged.connect(self.sync)
         w._studio.past_chat.clicked.connect(lambda: self.history(True))
         w._studio.messageAdded.connect(self.remember)
         w._studio.chatReset.connect(self.reset_builder)
@@ -323,22 +261,24 @@ class Assistant(QObject):
             self.builder = item
         else:
             self.reject()
+            self.mode.setCurrentIndex(0)
             self.chat = item
             self.input.clear()
             self.render()
 
     def history(self, studio: bool) -> None:
-        Archive(self, studio).exec()
+        dialog = Archive(self, studio)
+        dialog.exec()
+        dialog.deleteLater()
 
     def fresh(self) -> None:
         self.resume(Thread(self.chat.scope), False)
+        self.sync()
 
     def render(self) -> None:
-        self.text.setPlainText(
-            transcript(self.chat)
-            or "可以问我参数含义、异常原因，或给出调参目标。\n\n"
-            "模型按需请求数据，试算不会改动草稿。"
-        )
+        self.signal.setVisible(not self.chat.messages)
+        self.text.setVisible(bool(self.chat.messages))
+        self.text.setPlainText(transcript(self.chat))
         bar = self.text.verticalScrollBar()
         bar.setValue(bar.maximum())
 
@@ -371,6 +311,7 @@ class Assistant(QObject):
             self.project = project
         pane = w._vm.pane
         labels = {
+            "studio": "模型搭建",
             "model": "线性表格",
             "dynamics": "动态仿真",
             "import": "数据工作区",
@@ -381,6 +322,8 @@ class Assistant(QObject):
         self.title.setText("✦   AI 助手  ·  " + labels.get(pane, ""))
         m = w.docs.book.current
         rid = ""
+        if pane == "import":
+            m = None
         if pane == "run":
             record = w._results_view.selected_record
             rid = record.run_id if record else ""
@@ -397,43 +340,67 @@ class Assistant(QObject):
             and family(m.source) != {"model": "linear", "dynamics": "dynamic"}[pane]
         ):
             m = None
+        if pane == "compare" and not rid:
+            m = None
         scope = ("review", project, m.key if m else "")
-        if scope != self.chat.scope or rid != self.run or pane != self.screen:
+        baseline = str(w.compare.a.currentData() or "") if pane == "compare" else ""
+        if (
+            scope != self.chat.scope
+            or rid != self.run
+            or pane != self.screen
+            or baseline != self.baseline
+        ):
             self.cancel()
             self.reject()
+            self.mode.setCurrentIndex(0)
             if scope != self.chat.scope:
                 self.resume(Thread(scope), False)
             self.expanded = False
         self.focus_model = m
         self.screen = pane
         self.run = rid
+        self.baseline = baseline
         self.invalidate()
         suffix = f"   ·   修订 {m.revision}" if m else ""
         if rid:
-            suffix += "   ·   历史只读"
+            suffix = "   ·   历史只读"
         metrics = self.context.fontMetrics()
         name = m.name if m else "未选择数学模型"
+        if pane == "import":
+            name = "数据预览"
         self.context.setToolTip(name + suffix)
         self.context.setText(
             metrics.elidedText(
-                name, Qt.TextElideMode.ElideRight, 345 - metrics.horizontalAdvance(suffix)
+                name, Qt.TextElideMode.ElideRight, 220 - metrics.horizontalAdvance(suffix)
             )
             + suffix
         )
         connection = w._studio.connection
         model_name = connection.model or connection.profile.default_model or "选择模型"
         self.model.setText(
-            self.model.fontMetrics().elidedText(model_name, Qt.TextElideMode.ElideRight, 195)
+            self.model.fontMetrics().elidedText(model_name, Qt.TextElideMode.ElideMiddle, 112)
         )
-        self.model.setToolTip(connection.label + " · " + model_name)
+        access = "按需读取" if available(connection) else "文本摘要"
+        if not self.share.isChecked():
+            access = "仅对话"
+        self.model.setToolTip(f"{connection.label}  ·  {model_name}\n{access}    点击切换模型")
+        selectable = bool(m and not rid and self.share.isChecked())
+        if not selectable:
+            self.mode.setCurrentIndex(0)
+        self.signal.update_model(connection.label, access, self.mode.currentIndex())
+        self.mode.setVisible(selectable and not self.candidate)
         if not self.job.is_busy and not self.candidate:
-            self.notice.setText(
-                "可按需读取当前模型  ·  写入前需确认"
-                if m and available(connection)
-                else "仅普通问答。可在模型管理中检测工具调用。"
-                if m
-                else "请先选择数学模型。"
-            )
+            if not self.share.isChecked():
+                hint = "仅发送对话，不提供页面数据或工具。"
+            elif pane == "import":
+                hint = "将附带列名与前 5 行数据，最多 12 列。"
+            elif not m:
+                hint = "尚未选择模型或运行记录。"
+            elif rid:
+                hint = "历史只读，仅分析所选运行。"
+            else:
+                hint = self.mode.describe(family(m.source))
+            self.notice.setText(hint)
         self.tune.setVisible(
             bool(m and family(m.source) == "dynamic" and not rid and not self.candidate)
         )
@@ -454,10 +421,13 @@ class Assistant(QObject):
         self.panel.resize(min(380, width - 24), min(482 if self.candidate else 405, height - 66))
         for widget, key in ((self.ball, "ball"), (self.panel, "panel")):
             x = width - widget.width() - 22
-            # The run footer has room below the final time tick. Other pages
-            # keep their bottom action rows clear. A dragged position wins.
-            above_actions = key == "ball" and self.screen != "run"
-            y = height - widget.height() - (76 if above_actions else 16)
+            if self.screen == "studio" and self.w._studio.toggle.isChecked():
+                x -= 314
+            # Studio reserves the right end of the console for the collapsed ball.
+            bottom = 16
+            if key == "ball" and self.screen != "run":
+                bottom = 10 if self.screen == "studio" else 76
+            y = height - widget.height() - bottom
             saved = self.w._settings.value("review/" + key, QPoint(x, y))
             if not isinstance(saved, QPoint):
                 saved = QPoint(x, y)
@@ -479,15 +449,6 @@ class Assistant(QObject):
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if watched is self.parent_widget and event.type() == QEvent.Type.Resize:
             self.place()
-        if (
-            watched is self.input
-            and isinstance(event, QKeyEvent)
-            and event.type() == QEvent.Type.KeyPress
-            and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
-            and not event.modifiers() & Qt.KeyboardModifier.ShiftModifier
-        ):
-            self.submit()
-            return True
         if (watched is self.ball or watched is self.title) and isinstance(event, QMouseEvent):
             widget = self.ball if watched is self.ball else self.panel
             pos = event.globalPosition().toPoint()
@@ -519,8 +480,10 @@ class Assistant(QObject):
         return super().eventFilter(watched, event)
 
     def busy(self, busy: bool) -> None:
-        for item in (self.input, self.past, self.new, self.tune, self.model):
+        for item in (self.input, self.past, self.new, self.tune, self.model, self.share, self.mode):
             item.setEnabled(not busy)
+        if not busy and self.mode.currentText() == Permission.EDIT:
+            self.mode.setCurrentIndex(0)
         self.send.setVisible(not busy and not self.candidate)
         self.stop.setVisible(busy)
 
@@ -551,10 +514,13 @@ class Assistant(QObject):
             self.start(text, None)
 
     def start(self, text: str, limit: float | None) -> None:
+        w = self.w
+        w._studio._flush_edit()
         self.sync()
         self.reject()
-        w = self.w
-        if self.focus_model and not self.run and not w.docs.can_trial():
+        shared = self.share.isChecked() or limit is not None
+        permission = Permission.AUTO if limit is not None else Permission(self.mode.currentText())
+        if shared and self.focus_model and not self.run and not w.docs.can_trial():
             self.notice.setText(
                 "请先修正未完成的参数。" if w.docs.incomplete else "请等待当前运行或保存完成。"
             )
@@ -563,7 +529,23 @@ class Assistant(QObject):
             return
         self.note("我" if limit is None else "本机试算", text)
         serial = w.docs.edit_serial
-        m = replace(self.focus_model) if self.focus_model else None
+        m = replace(self.focus_model) if shared and self.focus_model else None
+        pane = self.screen
+        view: dict[str, object] = (
+            {"页面": self.title.text().split("·")[-1].strip()} if shared else {}
+        )
+        table = w.data_view._preview.table if shared and pane == "import" else None
+        record = w._results_view.selected_record if shared and pane == "run" else None
+        baseline = self.baseline if shared else ""
+        if m and not self.run:
+            view["模型名称"] = m.name
+            view["草稿修订"] = m.revision
+        if shared and pane == "studio":
+            view["编辑视图"] = "搭建" if w._studio.builder.isVisible() else "源码"
+        if shared and pane == "dynamics" and w._dynamics._response_is_current:
+            response = w._dynamics.response
+            if response:
+                view["当前仿真指标"] = dict(response.scores)
         store = w._store
         selected = self.run
         history = self.chat.messages.copy()
@@ -573,6 +555,8 @@ class Assistant(QObject):
         self.notice.setText("正在准备本机任务…" if limit is not None else "等待模型回复…")
 
         def load() -> RunRecord | None:
+            if record and record.run_id == selected:
+                return record
             if m and isinstance(store, ProjectFile):
                 rid = selected or next(
                     (r for k, r, _ in reversed(store.history()) if k == m.key), ""
@@ -585,7 +569,9 @@ class Assistant(QObject):
             self.progress.emit(ticket, text)
 
         def work(stop: Callable[[], bool]) -> tuple[str, Trials | None]:
-            trials = Trials(m, stop, progress, edit_serial=serial) if m else None
+            trials = (
+                Trials(m, stop, progress, edit_serial=serial, permission=permission) if m else None
+            )
             if limit is not None:
                 if not trials or selected:
                     raise ValueError("请在当前 PID 草稿中试算")
@@ -596,15 +582,30 @@ class Assistant(QObject):
                     if gap > 0
                     else "本轮找到满足超调目标的候选。"
                 ), trials
+            if table:
+                view["数据预览"] = table_preview(table)
+            if record and not m:
+                view["所选运行"] = {
+                    "状态": record.status,
+                    "输入": record.problem,
+                    "结果": record.solution,
+                }
+            if baseline and m and isinstance(store, ProjectFile):
+                view["基准运行"] = run_summary(store.load_run(baseline), m.key)
             server = ReviewServer(trials, load, not selected) if trials else None
-            return answer(provider_client(connection), history, server, stop, progress), trials
+            return answer(
+                provider_client(connection), history, server, stop, progress, screen=view
+            ), trials
 
         def done(result: tuple[str, Trials | None]) -> None:
             reply, trials = result
             if self.checkpoint is not ticket or w._store is not store:
                 return
             self.note("助手" if limit is None else "本机结果", reply)
-            self.notice.setText("完成")
+            changed = (m is not None and not selected and serial != w.docs.edit_serial) or (
+                table is not None and w.data_view._preview.table is not table
+            )
+            self.notice.setText("页面已改动，回复基于发送时的数据。" if changed else "完成")
             if trials and trials.chosen:
                 self.review(trials)
 
@@ -620,18 +621,7 @@ class Assistant(QObject):
         self.candidate = trials
         base = trials.candidates[0]
         doc = tomllib.loads(trials.draft.source)
-        lines: list[str] = []
-        for k, v in proposal.changes.items():
-            if k == "parameters" and len(v) == 3:
-                lines.append(
-                    "   ".join(
-                        f"{gain}   {old:.6g} → {new:.6g}"
-                        for gain, old, new in zip(("Kp", "Ki", "Kd"), doc[k], v, strict=True)
-                        if old != new
-                    )
-                )
-            else:
-                lines.append(f"{k}   {doc[k]} → {v}")
+        lines = change_lines(doc, proposal.changes)
         if base.curve and proposal.curve:
             self.chart.set_theme(self.w._vm.theme)
             self.chart.set_response(proposal.curve, base.curve)
@@ -649,13 +639,17 @@ class Assistant(QObject):
                 ]
                 lines.append(label + "   " + " → ".join(numbers))
         else:
-            lines.extend([f"原结果 {base.scores}", f"试算结果 {proposal.scores}"])
+            for title, candidate in (("原结果", base), ("试算结果", proposal)):
+                lines.append("\n" + title)
+                lines.extend(score_lines(candidate.scores))
         summary = "\n".join(lines)
-        heading = f"试算对比 · 候选 {proposal.number}"
+        heading = f"{trials.permission.value} · 试算对比 · 候选 {proposal.number}"
         self.note(heading, summary)
         self.text.setPlainText(heading + "\n" + summary)
         self.tune.hide()
         self.model.hide()
+        self.mode.hide()
+        self.share.hide()
         self.input.hide()
         self.send.hide()
         self.apply.show()
@@ -688,6 +682,8 @@ class Assistant(QObject):
             self.render()
         self.candidate = None
         self.model.show()
+        self.mode.setVisible(bool(self.focus_model and not self.run and self.share.isChecked()))
+        self.share.show()
         self.input.show()
         self.send.setVisible(not self.job.is_busy)
         self.chart.hide()

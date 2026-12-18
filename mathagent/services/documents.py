@@ -3,6 +3,7 @@
 import json
 import re
 import tomllib
+from dataclasses import replace
 from typing import cast
 
 from mathagent.core.contracts import JsonObject
@@ -51,6 +52,43 @@ def dynamic_source(model: DynamicModel) -> str:
     return fields_source({"kind": "dynamic", **model.document()})
 
 
+def resize_linear(columns: int, rows: int, original: SolveRequest | None = None) -> SolveRequest:
+    """Keep the top-left rectangle. Never reuse a user-defined name on expansion."""
+    if not 1 <= columns <= 1000 or not 1 <= rows <= 1000:
+        raise ValueError("变量和约束各需 1 至 1000 项。")
+    base = original or SolveRequest((), (), (), (), (), objective_unit="")
+    variables = list(base.variables[:columns])
+    constraints = list(base.constraints[:rows])
+
+    def names(prefix: str, used: set[str], total: int) -> list[str]:
+        result: list[str] = []
+        index = len(used) + 1
+        while len(used) + len(result) < total:
+            name = f"{prefix}{index}"
+            if name not in used:
+                result.append(name)
+            index += 1
+        return result
+
+    variables.extend(Variable(name) for name in names("x", {v.id for v in variables}, columns))
+    constraints.extend(
+        Constraint(name, "<=") for name in names("c", {c.id for c in constraints}, rows)
+    )
+
+    def fit(values: tuple[float, ...], size: int) -> tuple[float, ...]:
+        return values[:size] + (0.0,) * max(0, size - len(values))
+
+    matrix = tuple(fit(row, columns) for row in base.matrix[:rows])
+    return replace(
+        base,
+        variables=tuple(variables),
+        constraints=tuple(constraints),
+        objective=fit(base.objective, columns),
+        matrix=matrix + ((0.0,) * columns,) * (rows - len(matrix)),
+        rhs=fit(base.rhs, rows),
+    )
+
+
 def linear_source(req: SolveRequest) -> str:
     fields: dict[str, object] = {
         "kind": "linear",
@@ -71,6 +109,7 @@ def linear_source(req: SolveRequest) -> str:
 
 def linear_request(problem: Problem, extra: JsonObject) -> SolveRequest:
     ids = extra.get("constraints")
+    constraint_units = extra.get("constraint_units")
     units = extra.get("units")
     return SolveRequest(
         tuple(
@@ -86,7 +125,11 @@ def linear_request(problem: Problem, extra: JsonObject) -> SolveRequest:
         cast(tuple[tuple[float, ...], ...], problem.matrix),
         tuple(
             Constraint(
-                str(ids[i]) if isinstance(ids, list) and i < len(ids) else c.id, c.sense, c.unit
+                str(ids[i]) if isinstance(ids, list) and i < len(ids) else c.id,
+                c.sense,
+                str(constraint_units[i])
+                if isinstance(constraint_units, list) and i < len(constraint_units)
+                else c.unit,
             )
             for i, c in enumerate(problem.constraints)
         ),

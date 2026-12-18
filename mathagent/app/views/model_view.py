@@ -7,6 +7,7 @@ from dataclasses import replace
 from typing import Literal
 
 from PySide6.QtCore import (
+    QAbstractItemModel,
     QAbstractTableModel,
     QModelIndex,
     QPersistentModelIndex,
@@ -16,6 +17,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtWidgets import (
     QComboBox,
+    QDialog,
     QFrame,
     QHBoxLayout,
     QHeaderView,
@@ -24,6 +26,9 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QSpinBox,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTableView,
     QVBoxLayout,
     QWidget,
@@ -31,6 +36,7 @@ from PySide6.QtWidgets import (
 
 from mathagent.app.i18n import zh_CN as T
 from mathagent.app.views.widgets import hint_row, section_title, set_property
+from mathagent.services.documents import linear_source, resize_linear
 from mathagent.services.modeling import MODEL_SCOPE, restore_request
 from mathagent.services.solve_service import SolveRequest, production_request
 
@@ -55,6 +61,132 @@ def _number(text: str, row: int, field: str) -> float:
     raise ValueError(message.format(row=row + 1, field=field))
 
 
+class TableSetup(QDialog):
+    """Create a separate draft or resize the current one with explicit data loss consent."""
+
+    def __init__(self, parent: QWidget, original: SolveRequest | None = None) -> None:
+        super().__init__(parent)
+        self.original = original
+        self.setObjectName("linearSetup")
+        self.request: SolveRequest | None = None
+        self.setWindowTitle("调整表格规模" if original else "新建空白表格")
+        self.setMinimumWidth(466)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 18, 22, 18)
+        layout.setSpacing(14)
+        layout.addWidget(section_title("连续线性规划"))
+        fields = QHBoxLayout()
+        self.columns, self.rows = QSpinBox(), QSpinBox()
+        for label, field, count in (
+            ("变量数", self.columns, len(original.variables) if original else 2),
+            ("约束数", self.rows, len(original.constraints) if original else 2),
+        ):
+            field.setRange(1, 1000)
+            field.setValue(count)
+            field.setAccessibleName(label)
+            field.setMinimumHeight(32)
+            field.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+            field.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            field.setMinimumWidth(66)
+            caption = QLabel(label)
+            caption.setObjectName("hint")
+            caption.setBuddy(field)
+            fields.addWidget(caption)
+            for text, action, step in (("−", "减少", field.stepDown), ("+", "增加", field.stepUp)):
+                button = QPushButton(text)
+                button.setFixedSize(32, 32)
+                button.setAccessibleName(action + label)
+                button.setAutoDefault(False)
+                button.setAutoRepeat(True)
+                button.clicked.connect(step)
+                fields.addWidget(button)
+                if text == "−":
+                    fields.addWidget(field, 1)
+            if field is self.columns:
+                fields.addSpacing(12)
+        layout.addLayout(fields)
+        self.unit = QLineEdit(original.objective_unit if original else "")
+        self.unit.setMaxLength(64)
+        self.unit.setPlaceholderText("可选，例如 元、吨、小时")
+        layout.addWidget(hint_row("目标单位", self.unit))
+        self.hint = QLabel()
+        self.hint.setObjectName("sheetHint")
+        self.hint.setWordWrap(True)
+        layout.addWidget(self.hint)
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        cancel = QPushButton("取消")
+        cancel.setAutoDefault(False)
+        cancel.clicked.connect(self.reject)
+        buttons.addWidget(cancel)
+        self.apply_button = QPushButton()
+        self.apply_button.setDefault(True)
+        self.apply_button.setObjectName("focalAction")
+        self.apply_button.clicked.connect(self._submit)
+        buttons.addWidget(self.apply_button)
+        layout.addLayout(buttons)
+        self.columns.valueChanged.connect(self._describe)
+        self.rows.valueChanged.connect(self._describe)
+        self._describe()
+        self.columns.selectAll()
+
+    def _describe(self) -> None:
+        n, m = self.columns.value(), self.rows.value()
+        old = self.original
+        removed = []
+        if old and n < len(old.variables):
+            removed.append(f"最后 {len(old.variables) - n} 个变量及对应系数列")
+        if old and m < len(old.constraints):
+            removed.append(f"最后 {len(old.constraints) - m} 条约束")
+        if removed:
+            self.apply_button.setDefault(False)
+            self.apply_button.setAutoDefault(False)
+            self.hint.setText("缩小后将删除" + "和".join(removed) + "。请确认这些数据不再需要。")
+            self.apply_button.setText("确认删除并调整")
+        elif old:
+            self.apply_button.setDefault(True)
+            self.hint.setText("保留已有数据。新增变量下界为 0，上界不限，新增系数均为 0。")
+            self.apply_button.setText("应用调整")
+        else:
+            self.hint.setText("创建独立草稿，保留已有模型。默认最大化，变量非负，系数均为 0。")
+            self.apply_button.setText("创建表格")
+
+    def _submit(self) -> None:
+        n, m = self.columns.value(), self.rows.value()
+        if n * m <= 100000:
+            request = resize_linear(n, m, self.original)
+            if len(linear_source(request)) <= 500000:
+                self.request = replace(request, objective_unit=self.unit.text().strip())
+                self.accept()
+                return
+        self.hint.setText("表格超过模型的 50 万字符上限，请减少变量或约束数量。")
+
+
+class _RelationEditor(QStyledItemDelegate):
+    def createEditor(
+        self,
+        parent: QWidget,
+        option: QStyleOptionViewItem,
+        index: QModelIndex | QPersistentModelIndex,
+    ) -> QWidget:
+        editor = QComboBox(parent)
+        editor.addItems(["≤", "=", "≥"])
+        editor.activated.connect(lambda: self.commitData.emit(editor))
+        editor.activated.connect(lambda: self.closeEditor.emit(editor))
+        return editor
+
+    def setEditorData(self, editor: QWidget, index: QModelIndex | QPersistentModelIndex) -> None:
+        if isinstance(editor, QComboBox):
+            value = str(index.data(Qt.ItemDataRole.EditRole))
+            editor.setCurrentText({"<=": "≤", ">=": "≥"}.get(value, value))
+
+    def setModelData(
+        self, editor: QWidget, model: QAbstractItemModel, index: QModelIndex | QPersistentModelIndex
+    ) -> None:
+        if isinstance(editor, QComboBox):
+            model.setData(index, editor.currentText())
+
+
 class _ModelTable(QAbstractTableModel):
     """只保存改过的单元格；原值直接来自所选模型快照。"""
 
@@ -63,6 +195,7 @@ class _ModelTable(QAbstractTableModel):
         self.request = request
         self.capacity = capacity
         self.variables = variable_table
+        self.variable_names: dict[tuple[int, int], str] = {}
         self.edits: dict[tuple[int, int], str] = {}
         self.numbers: dict[tuple[int, int], float | None] = {}
         self.errors: dict[tuple[int, int], str] = {}
@@ -84,7 +217,8 @@ class _ModelTable(QAbstractTableModel):
             return T.MODEL_CON_HEADERS[col]
         if col == self.columnCount() - 1:
             return T.MODEL_LIMIT
-        return T.MODEL_COEFFICIENT.format(name=self.request.variables[col - 2].id)
+        name = self.variable_names.get((col - 2, 0), self.request.variables[col - 2].id)
+        return T.MODEL_COEFFICIENT.format(name=name)
 
     def headerData(
         self, section: int, orientation: Qt.Orientation, role: int = Qt.ItemDataRole.DisplayRole
@@ -95,13 +229,9 @@ class _ModelTable(QAbstractTableModel):
 
     def flags(self, index: QModelIndex | QPersistentModelIndex) -> Qt.ItemFlag:
         flags = super().flags(index)
-        if (
-            index.isValid()
-            and index.column() >= (2 if self.variables else 1)
-            and (
-                self.variables
-                or (index.row(), index.column()) != (self.capacity, self.columnCount() - 1)
-            )
+        if index.isValid() and (
+            self.variables
+            or (index.row(), index.column()) != (self.capacity, self.columnCount() - 1)
         ):
             flags |= Qt.ItemFlag.ItemIsEditable
         return flags
@@ -122,7 +252,7 @@ class _ModelTable(QAbstractTableModel):
             value = (var.id, var.unit, var.lower, var.upper, self.request.objective[row])[col]
         elif col < 2:
             con = self.request.constraints[row]
-            value = (con.id, con.sense)[col]
+            value = (con.id, {"<=": "≤", ">=": "≥"}.get(con.sense, con.sense))[col]
         elif col == self.columnCount() - 1:
             value = T.MODEL_SEE_MACHINE if row == self.capacity else self.request.rhs[row]
         else:
@@ -139,9 +269,15 @@ class _ModelTable(QAbstractTableModel):
             return False
         row, col = index.row(), index.column()
         text = str(value).strip()
+        if not self.variables and col == 1:
+            text = {"<=": "≤", ">=": "≥"}.get(text, text)
         self.edits[row, col] = text
         try:
-            if not self.variables and col == 1:
+            if col == 0 or (self.variables and col == 1):
+                if (not text and col == 0) or len(text) > 64 or not text.isprintable():
+                    field = self._header(col)
+                    raise ValueError(f"第 {row + 1} 行的{field}需使用有效文字，最多 64 个字符。")
+            elif not self.variables and col == 1:
                 if text not in _SENSES:
                     raise ValueError(T.MODEL_CON_RELATION.format(row=row + 1))
             else:
@@ -212,6 +348,7 @@ class ModelView(QWidget):
         layout = QVBoxLayout(self._editor)
         layout.setContentsMargins(16, 12, 16, 12)
         header = QHBoxLayout()
+        self._editor_header = header
         heading = QLabel(T.MODEL_EDITOR)
         heading.setObjectName("cardTitle")
         header.addWidget(heading)
@@ -232,6 +369,7 @@ class ModelView(QWidget):
         settings.addWidget(hint_row(T.MODEL_CONST, self._constant))
         layout.addLayout(settings)
         self._var_table, self._con_table = QTableView(), QTableView()
+        self._con_table.setItemDelegateForColumn(1, _RelationEditor(self._con_table))
         for table, label in ((self._var_table, T.MODEL_VARS), (self._con_table, T.MODEL_CONS)):
             layout.addWidget(section_title(label))
             table.verticalHeader().setVisible(False)
@@ -332,6 +470,7 @@ class ModelView(QWidget):
         # Keep both old Qt models alive until the views point at their replacements.
         variables = _ModelTable(request, capacity, variable_table=True)
         limits = _ModelTable(request, capacity, variable_table=False)
+        limits.variable_names = variables.edits
         self._var_table.setModel(variables)
         self._con_table.setModel(limits)
         self._variables, self._limits = variables, limits
@@ -349,9 +488,20 @@ class ModelView(QWidget):
         self.set_modeling_message("")
         self.set_revision_id(revision_id)
         variables.dataChanged.connect(self._changed)
+        variables.dataChanged.connect(self._rename_column)
         limits.dataChanged.connect(self._changed)
         self.validate()
         self.modelChanged.emit()
+
+    def resize_request(self, request: SolveRequest) -> None:
+        with QSignalBlocker(self):
+            self.set_model_request(request, self.revision_id)
+        self._changed()
+
+    def _rename_column(self, index: QModelIndex) -> None:
+        if index.column() == 0:
+            section = index.row() + 2
+            self._limits.headerDataChanged.emit(Qt.Orientation.Horizontal, section, section)
 
     def set_imported_model(self, model: object) -> None:
         self.set_saved_model(model)
@@ -376,6 +526,16 @@ class ModelView(QWidget):
                 if self._capacity >= 0:
                     _number(self._machine.text(), self._capacity, T.MODEL_MACHINE_HOURS)
                 _number(self._constant.text(), 0, T.MODEL_CONST)
+                for model, names, label in (
+                    (self._variables, (v.id for v in self._baseline.variables), "变量"),
+                    (self._limits, (c.id for c in self._baseline.constraints), "约束"),
+                ):
+                    seen: set[str] = set()
+                    for i, original in enumerate(names):
+                        name = model.edits.get((i, 0), original)
+                        if name in seen:
+                            raise ValueError(f"第 {i+1} 行的{label}名称“{name}”重复，请改名。")
+                        seen.add(name)
                 for row, variable in enumerate(self._baseline.variables):
                     lower = self._variables.numbers.get((row, 2), variable.lower)
                     upper = self._variables.numbers.get((row, 3), variable.upper)
@@ -396,8 +556,13 @@ class ModelView(QWidget):
         if not self.validate():
             return None, self._error.text()
         variables, objective = base.variables, base.objective
-        if self._variables.numbers:
+        if self._variables.edits:
             vs, obj = list(variables), list(objective)
+            for (row, col), text in self._variables.edits.items():
+                if col == 0:
+                    vs[row] = replace(vs[row], id=text)
+                elif col == 1:
+                    vs[row] = replace(vs[row], unit=text)
             for (row, col), value in self._variables.numbers.items():
                 if col == 2:
                     vs[row] = replace(vs[row], lower=value)
@@ -409,7 +574,9 @@ class ModelView(QWidget):
         rhs = list(base.rhs)
         constraints = list(base.constraints)
         for (row, col), raw_sense in self._limits.edits.items():
-            if col == 1:
+            if col == 0:
+                constraints[row] = replace(constraints[row], id=raw_sense)
+            elif col == 1:
                 constraints[row] = replace(constraints[row], sense=_SENSES[raw_sense])
         if self._capacity >= 0:
             rhs[self._capacity] = float(self._machine.text())
@@ -426,7 +593,7 @@ class ModelView(QWidget):
         matrix = list(base.matrix)
         for row, coefficients in changed_rows.items():
             matrix[row] = tuple(coefficients)
-        return replace(
+        request = replace(
             base,
             variables=variables,
             objective=objective,
@@ -435,4 +602,9 @@ class ModelView(QWidget):
             rhs=tuple(rhs),
             direction="max" if self._direction.currentIndex() == 0 else "min",
             constant=float(self._constant.text()),
-        ), ""
+        )
+        if len(variables) * len(constraints) > 10000 and len(linear_source(request)) > 500000:
+            self._error.setText("模型超过 50 万字符，无法保存。请缩短数值或名称。")
+            set_property(self._error, "state", "bad")
+            return None, self._error.text()
+        return request, ""

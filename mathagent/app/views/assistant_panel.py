@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from difflib import unified_diff
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
+    QDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
     QLineEdit,
     QPlainTextEdit,
+    QPushButton,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -20,11 +23,13 @@ from PySide6.QtWidgets import (
 
 from mathagent.app.i18n import zh_CN as T
 from mathagent.app.views.script_editor import button, label
+from mathagent.app.views.trial_preview import score_lines
 from mathagent.core.contracts import JsonObject
 from mathagent.services.control_skills import SKILLS, Skill
 from mathagent.services.model_script import ScriptModel
 from mathagent.services.model_templates.blueprint import Blueprint, read_blueprint
 from mathagent.services.script_assistant import generate_script
+from mathagent.services.trials import solve_preview
 
 if TYPE_CHECKING:
     from mathagent.app.views.studio import Studio
@@ -246,6 +251,38 @@ def skill_info(snapshot: JsonObject) -> tuple[Skill | None, JsonObject]:
     return skill, values if isinstance(values, dict) else {}
 
 
+def confirm_edit(view: Studio, diff: str) -> bool:
+    dialog = QDialog(view)
+    dialog.setObjectName("editPreview")
+    dialog.setWindowTitle("预览模型修改")
+    dialog.resize(560, 390)
+    layout = QVBoxLayout(dialog)
+    heading = label(f"「{view._name}」· 仅在副本试算，确认后写入并重新运行。", "studioMessage")
+    heading.setTextFormat(Qt.TextFormat.PlainText)
+    heading.setWordWrap(True)
+    layout.addWidget(heading)
+    details = QPlainTextEdit()
+    details.setAccessibleName("试算结果与完整修改差异")
+    details.setReadOnly(True)
+    details.setPlainText(diff)
+    layout.addWidget(details)
+    bar = QHBoxLayout()
+    bar.addStretch()
+    cancel = QPushButton("保留原模型")
+    cancel.setDefault(True)
+    cancel.clicked.connect(dialog.reject)
+    apply = QPushButton("应用并运行")
+    apply.setObjectName("focalAction")
+    apply.setAutoDefault(False)
+    apply.clicked.connect(dialog.accept)
+    bar.addWidget(cancel)
+    bar.addWidget(apply)
+    layout.addLayout(bar)
+    accepted = dialog.exec() == QDialog.DialogCode.Accepted
+    dialog.deleteLater()
+    return accepted
+
+
 def generate(
     view: Studio, form: JsonObject | None = None, *, samples: JsonObject | None = None
 ) -> None:
@@ -270,6 +307,9 @@ def generate(
     sentence = view._last_input if local_form else view._followup + view._last_input
     view._last_request = sentence
     source = current if view.attach.isChecked() and not local_form else ""
+    if source:
+        view.attach.setChecked(False)
+    revision = view.editor.document().revision()
     connection = view.connection
     view._ai_pending = True
     view._message("我", view._last_input)
@@ -281,7 +321,7 @@ def generate(
     ticket = view.trace.begin("读取建模需求")
     emit = view.trace.changed.emit
 
-    def build(stop: Callable[[], bool]) -> tuple[ScriptModel, JsonObject, Blueprint]:
+    def build(stop: Callable[[], bool]) -> tuple[ScriptModel, JsonObject, Blueprint, str]:
         draft, snapshot = generate_script(
             connection,
             sentence,
@@ -294,10 +334,41 @@ def generate(
             progress=lambda step: emit(ticket, step, ""),
             thinking=lambda text: emit(ticket, "", text),
         )
-        return draft, snapshot, read_blueprint(draft)
+        diff = ""
+        if source:
+            if source == draft.source:
+                raise ValueError("助手没有提出修改，请具体说明要调整的字段。")
+            emit(ticket, "正在副本上试算修改后的模型", "")
+            scores, _ = solve_preview(draft)
+            diff = "\n".join(
+                ["试算结果", *score_lines(scores), "", "修改明细    − 原值    + 新值", ""]
+            )
+            diff += "\n".join(
+                line
+                for i, line in enumerate(
+                    unified_diff(
+                        source.splitlines(),
+                        draft.source.splitlines(),
+                        n=1,
+                        lineterm="",
+                    )
+                )
+                if i >= 2 and not line.startswith("@@")
+            )
+        return draft, snapshot, read_blueprint(draft), diff
 
-    def accepted(result: tuple[ScriptModel, JsonObject, Blueprint]) -> None:
-        draft, snapshot, sheet = result
+    def accepted(result: tuple[ScriptModel, JsonObject, Blueprint, str]) -> None:
+        draft, snapshot, sheet, diff = result
+        if source:
+            if revision != view.editor.document().revision() or source != view.editor.toPlainText():
+                view.fail("草稿已更新，请重新发送修改要求。")
+                return
+            if not confirm_edit(view, diff):
+                view.fail("已放弃修改，当前模型未更改。")
+                return
+            if revision != view.editor.document().revision() or source != view.editor.toPlainText():
+                view.fail("草稿已更新，请重新发送修改要求。")
+                return
         chosen, specified = skill_info(snapshot)
         if (
             source
@@ -309,11 +380,15 @@ def generate(
         title = str(snapshot["curve"]) + "拟合" if fit else "AI 模型"
         editing_next = view.prompt.hasFocus()
         previous = current, view._name, view.snapshot.copy()
-        view.load(draft.source, chosen.title + " PID" if chosen else title, snapshot)
+        if source:
+            view.revise(draft.source, snapshot)
+        else:
+            view.load(draft.source, chosen.title + " PID" if chosen else title, snapshot)
         view._install_sheet(sheet)
         if editing_next:
             view.prompt.setFocus()
         if current and current != draft.source:
+            view._edited_in_place = bool(source)
             view._previous = previous
             view.key_hint.hide()
             view.revert.show()

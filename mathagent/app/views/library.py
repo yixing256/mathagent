@@ -28,6 +28,7 @@ from mathagent.core.contracts import RunRecord
 from mathagent.core.dynamic_types import TimeResponse
 from mathagent.services.model_codec import decode_solution
 from mathagent.services.model_script import EXAMPLES
+from mathagent.services.solve_feedback import status_label
 from mathagent.viz.time_response import TimeResponseChart
 
 if TYPE_CHECKING:
@@ -132,7 +133,7 @@ class Library(QWidget):
 def entries(record: RunRecord) -> tuple[dict[str, Any], TimeResponse | None]:
     snap = record.input_snapshot or {}
     items: dict[str, Any] = {
-        "运行状态": record.status,
+        "运行状态": status_label(record.status),
         "数据版本": snap.get("data_version") or "" "无",
     }
     for k, v in tomllib.loads(str(snap.get("draft", ""))).items():
@@ -140,7 +141,7 @@ def entries(record: RunRecord) -> tuple[dict[str, Any], TimeResponse | None]:
     if record.solution is None:
         return items, None
     solution = decode_solution(record.solution)
-    items["求解状态"] = solution.solve_status
+    items["求解状态"] = status_label(solution.solve_status)
     if isinstance(solution, TimeResponse):
         items.update(solution.scores)
         return items, solution
