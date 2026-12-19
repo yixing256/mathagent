@@ -1,0 +1,7 @@
+data: {"choices":[{"delta":{"reasoning_content":"核对目标转速，"}}]}
+
+data: {"choices":[{"delta":{"reasoning_content":"选择直流模型。","content":"{\"tool\":\"motor_pid\","}}]}
+
+data: {"choices":[{"delta":{"content":"\"arguments\":{\"target\":1250}}"},"finish_reason":"stop"}]}
+
+data: [DONE]

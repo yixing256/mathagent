@@ -342,7 +342,11 @@ def export_target(store: ProjectStore, destination: str | Path) -> Path:
     """Validate a report destination against the project's internal files."""
     target = Path(destination)
     resolved = target.resolve()
-    protected_files = (store.directory / MANIFEST_FILENAME, store.directory / PROJECT_LOCK_FILENAME)
+    protected_files = (
+        store.directory,
+        store.directory / MANIFEST_FILENAME,
+        store.directory / PROJECT_LOCK_FILENAME,
+    )
     if any(resolved == path.resolve() for path in protected_files) or resolved.is_relative_to(
         (store.directory / RUNS_DIRECTORY).resolve()
     ):

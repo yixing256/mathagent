@@ -399,6 +399,8 @@ class ModelBuilder(QWidget):
         )
         table.setObjectName("builderTable")
         table.setAccessibleName(key)
+        table.setTabKeyNavigation(True)
+        table.setToolTip("双击或按 F2 编辑，按 Tab 切换单元格")
         table.setHorizontalHeaderLabels(headers)
         table.verticalHeader().hide()
         table.verticalHeader().setDefaultSectionSize(32)
@@ -408,13 +410,15 @@ class ModelBuilder(QWidget):
         table.setShowGrid(False)
         table.setAlternatingRowColors(True)
         table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        table.horizontalHeader().setMinimumSectionSize(61)
+        table.horizontalHeader().setMinimumSectionSize(70)
         if not variables:
             for col in (1, 2):
                 table.horizontalHeader().setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
                 table.setColumnWidth(col, 80)
         table.horizontalHeader().setFixedHeight(34)
-        table.setFixedHeight(38 + min(max(1, len(rows)), 6) * 32)
+        table.setFixedHeight(
+            38 + min(max(1, len(rows)), 6) * 32 + table.horizontalScrollBar().sizeHint().height()
+        )
         for i, row in enumerate(rows):
             for j, value in enumerate(row):
                 if headers[j] in ("类型", "关系"):
@@ -426,7 +430,12 @@ class ModelBuilder(QWidget):
                     )
                     table.setCellWidget(i, j, choice)
                 else:
-                    table.setItem(i, j, QTableWidgetItem(value))
+                    item = QTableWidgetItem(value)
+                    if j and headers[j] not in ("系数", "表达式"):
+                        item.setTextAlignment(
+                            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+                        )
+                    table.setItem(i, j, item)
         table.itemChanged.connect(
             lambda item: self._cell(rows, item.row(), item.column(), item.text().strip())
         )

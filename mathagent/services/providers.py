@@ -9,10 +9,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
+from random import randrange
 from urllib.parse import urlsplit
 
 from mathagent.ai.client import LLMClient, default_env, open_client
-from mathagent.ai.contracts import FinishReason, LLMRequest, Message
+from mathagent.ai.contracts import Call, FinishReason, LLMRequest, Message, ToolSpec
 from mathagent.ai.errors import LLMError
 from mathagent.ai.profiles import (
     WORKBENCH_PROFILES,
@@ -66,12 +67,22 @@ class Connection:
     model: str = ""
     title: str = ""
     custom_protocol: str = ""
+    tool_checks: tuple[str, ...] = ()
 
     @property
     def profile(self) -> ProviderProfile:
         if self.custom_protocol:
-            return workbench_profile(self.name, self.custom_protocol)
-        return _REGISTRY.get(self.name)
+            profile = workbench_profile(self.name, self.custom_protocol)
+        else:
+            profile = _REGISTRY.get(self.name)
+        if self.tool_check_id in self.tool_checks:
+            return replace(profile, tested_tools=self.model)
+        return profile
+
+    @property
+    def tool_check_id(self) -> str:
+        # Bind a successful probe to one exact endpoint, protocol and model.
+        return sha256(json.dumps([self.account, self.model]).encode()).hexdigest()
 
     @property
     def group(self) -> str:
@@ -167,7 +178,51 @@ def provider_client(connection: Connection, store: SecretStore | None = None) ->
             key = (store or KeyringStore()).get(profile.name)
         env[profile.api_key_env] = key or ""
     env[profile.base_url_env] = url
-    return open_client(replace(profile, default_model=model.strip()), env)
+    resolved = replace(connection, address=url, model=model.strip())
+    return open_client(replace(resolved.profile, default_model=resolved.model), env)
+
+
+def _verify_tools(client: LLMClient, stop: Callable[[], bool]) -> None:
+    """Prove a round trip using only a synthetic tool, never an open project."""
+    name = "test_number"
+    tool = ToolSpec(
+        name,
+        "获取一个六位数字",
+        {"type": "object", "properties": {}, "additionalProperties": False},
+    )
+    request = LLMRequest(
+        messages=(Message("user", "调用 test_number 一次，拿到结果后只回复该六位数字。"),),
+        tools=(tool,),
+        model=client.profile.default_model,
+        max_tokens=1024,
+    )
+    reply = client.complete(request, stop)
+    if reply.finish_reason != FinishReason.TOOL_CALLS or len(reply.tool_calls) != 1:
+        raise ValueError("服务没有按要求调用测试工具，请换用支持工具调用的模型。")
+    raw = reply.tool_calls[0]
+    uid = raw.get("id")
+    try:
+        valid = json.loads(raw.get("arguments") or "{}") == {}
+    except (ValueError, TypeError):
+        valid = False
+    if not valid or raw.get("name") != name or not isinstance(uid, str) or not uid.strip():
+        raise ValueError("测试工具的名称、编号或参数无效，请检查协议。")
+    number = str(randrange(100000, 1000000))
+    followup = replace(
+        request,
+        messages=(
+            *request.messages,
+            Message("assistant", reply.text, calls=(Call(uid, name, {}),)),
+            Message("tool", number, reply_to=uid),
+        ),
+    )
+    result = client.complete(followup, stop)
+    if (
+        result.finish_reason != FinishReason.STOP
+        or result.tool_calls
+        or result.text.strip() != number
+    ):
+        raise ValueError("服务没有正确读取工具结果，请检查模型和协议。")
 
 
 def configure_provider(
@@ -176,6 +231,8 @@ def configure_provider(
     test: bool,
     stop: Callable[[], bool],
     store: SecretStore | None = None,
+    *,
+    check_tools: bool = False,
 ) -> Connection:
     _check_address(connection.address)
     if not connection.model.strip():
@@ -191,10 +248,17 @@ def configure_provider(
     if stop():
         raise ValueError("已取消")
     try:
-        if test:
+        if test or check_tools:
             from mathagent.ai.secure_store import MemoryStore
 
             transient = MemoryStore({connection.account: secret}) if secret else vault
+            if check_tools:
+                checks = tuple(dict.fromkeys((connection.tool_check_id, *connection.tool_checks)))
+                proposed = replace(connection, tool_checks=checks[:30])
+                _verify_tools(provider_client(proposed, transient), stop)
+                if stop():
+                    raise ValueError("已取消")
+                return proposed
             client = provider_client(connection, transient)
             reply = client.complete(
                 LLMRequest(messages=(Message("user", "请只回复 OK"),), model=connection.model),

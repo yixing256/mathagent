@@ -83,7 +83,8 @@ parameters = [2.4, 0.8, 0]""",
 
 GUIDE = """模型文档使用 TOML，每行一个字段，# 后是注释。
 linear / integer：目标系数、边界、约束矩阵按 names 的顺序排列。
-lower、upper 可分别省略，表示该侧无界。integer 与 binary 声明整数和 0/1 变量。
+lower、upper 可分别省略，单个变量无界时对应位置填 ""，例如 upper = [10, ""]。
+integer 与 binary 声明整数和 0/1 变量。
 fit / nonlinear：变量为 [初值, 下界, 上界] 或 [初值]。所有全局字段放在 [variables] 前。
 允许 + - * / **常数、exp、log、sin、cos。fit 可给非负 weights。约束为 [公式, 关系, 右端值]。
 dynamic：1–8 阶单输入单输出系统。step 用 [幅值]，pid 用 [Kp, Ki, Kd]，
@@ -131,13 +132,18 @@ def _linear(data: dict[str, object], mixed: bool, direction: Literal["min", "max
     size = len(names)
     if not 1 <= size <= 1000:
         raise ValueError("变量数须在 1 至 1000 之间")
-    low = vector(data.pop("lower"), "lower", size) if "lower" in data else None
-    high = vector(data.pop("upper"), "upper", size) if "upper" in data else None
-    variables = tuple(
-        Variable(name, lower=low[i] if low else None, upper=high[i] if high else None)
-        for i, name in enumerate(names)
-    )
-    if low and high and any(a > b for a, b in zip(low, high, strict=True)):
+
+    def bounds(key: str) -> tuple[float | None, ...]:
+        if key not in data:
+            return (None,) * size
+        values = data.pop(key)
+        if not isinstance(values, list) or len(values) != size:
+            raise ValueError(f"{key} 需要 {size} 项")
+        return tuple(None if v == "" else number(v, key) for v in values)
+
+    low, high = bounds("lower"), bounds("upper")
+    variables = tuple(Variable(name, lower=low[i], upper=high[i]) for i, name in enumerate(names))
+    if any(a is not None and b is not None and a > b for a, b in zip(low, high, strict=True)):
         raise ValueError("变量下界不能超过上界")
     rows = _array(data.pop("matrix"), "matrix", 1000)
     senses = _array(data.pop("sense"), "sense", 1000)

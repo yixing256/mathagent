@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QEasingCurve, QSettings, Qt, QTimer, QVariantAnimation, Signal
@@ -14,12 +14,11 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QMenu,
     QMessageBox,
-    QPlainTextEdit,
     QPushButton,
-    QScrollArea,
     QSplitter,
     QStackedWidget,
     QStyle,
@@ -30,10 +29,19 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mathagent.app.i18n import workspace as W
+from mathagent.app.i18n import zh_CN as T
 from mathagent.app.services_bridge import WorkbenchJobs
+from mathagent.app.views.assistant_panel import (
+    ControlEditor,
+    RunTrace,
+    SampleEditor,
+    generate,
+    skill_info,
+)
 from mathagent.app.views.model_builder import ModelBuilder
 from mathagent.app.views.script_editor import STARTERS, BlankSheet, Editor, button, label
-from mathagent.app.views.widgets import set_property
+from mathagent.app.views.widgets import ChatInput, set_property
 from mathagent.core.contracts import JsonObject, new_id
 from mathagent.core.dynamic_types import TimeResponse
 from mathagent.core.fit_types import CurveFitProblem, FitPlot, FitSolution
@@ -50,23 +58,38 @@ from mathagent.services.model_script import (
 from mathagent.services.model_templates.blueprint import Blueprint, new_blueprint, read_blueprint
 from mathagent.services.providers import Connection
 from mathagent.services.resources import Theme, tokens_for
-from mathagent.services.script_assistant import generate_script
+from mathagent.services.solve_feedback import solve_hint
 from mathagent.viz.fit_chart import FitChart
 from mathagent.viz.result_plot import BarChart, value_series
 from mathagent.viz.time_response import TimeResponseChart
 
 
 class Studio(QWidget):
+    prompt: ChatInput
+    attach: QCheckBox
+    feedback: QLabel
+    trace: RunTrace
+    control_form: ControlEditor
+    sample_form: SampleEditor
     submit = Signal(object, object)
     configure = Signal()
     history = Signal()
     drawerChanged = Signal(bool)
+    cancelAssistant = Signal()
+    documentLoaded = Signal(str, str)
+    messageAdded = Signal(str, str)
+    chatReset = Signal()
+    loading = False
 
     def __init__(self, settings: QSettings) -> None:
         super().__init__()
         self.settings = settings
         self._followup = ""
         self._last_request = ""
+        self._last_input = ""
+        self._previous: tuple[str, str, JsonObject] | None = None
+        self._edited_in_place = False
+        self._question = ""
         self.setObjectName("studio")
         self.jobs = WorkbenchJobs(self)
         self.jobs.failed.connect(self.fail)
@@ -78,6 +101,8 @@ class Studio(QWidget):
         self.connection = Connection("deepseek")
         self._busy = False
         self._ai_pending = False
+        self.solving_proposal = False
+        self.control_enabled = False
         self._name = "未命名"
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -97,7 +122,7 @@ class Studio(QWidget):
         self.new.setMenu(menu)
         tools.addWidget(self.new)
         self.open_file = button("打开", self._open)
-        self.save_file = button("另存为", self._save)
+        self.save_file = button("导出源码", self._save)
         self.csv = button("导入 CSV", self._csv)
         self.csv.setToolTip("将两列 x、y 样本导入拟合模型")
         for item in (self.open_file, self.save_file, self.csv):
@@ -126,7 +151,7 @@ class Studio(QWidget):
         self.execute.setToolTip("运行模型 · Ctrl+Enter")
         toolbar.addWidget(self.validate)
         toolbar.addWidget(self.execute)
-        self.toggle = button("AI 助手", self._toggle, "assistantToggle")
+        self.toggle = button("建模助手", self._toggle, "assistantToggle")
         self.toggle.setCheckable(True)
         self.toggle.setChecked(True)
         toolbar.addWidget(self.toggle)
@@ -154,16 +179,41 @@ class Studio(QWidget):
         self.position = label("")
         title.addWidget(self.title, 1)
         title.addWidget(self.position)
+        self.find_source = button(W.SEARCH, self._open_find, "taskAction")
+        self.find_source.setToolTip("Ctrl+F")
+        title.addWidget(self.find_source)
         self.visual = button("搭建", self._show_builder, "sheetMode")
         self.source = button("源码", lambda: self._page(self.editor), "sheetMode")
         for choice in (self.visual, self.source):
             choice.setCheckable(True)
             title.addWidget(choice)
         body.addWidget(self.title_bar)
+        self.find_panel = QWidget()
+        search = QHBoxLayout(self.find_panel)
+        search.setContentsMargins(12, 0, 12, 6)
+        self.query = QLineEdit()
+        self.query.setAccessibleName(W.SEARCH)
+        self.query.setPlaceholderText(W.SEARCH)
+        self.query.setClearButtonEnabled(True)
+        self.query.returnPressed.connect(self._find_next)
+        self.match_status = label("")
+        self.query.textChanged.connect(self.match_status.clear)
+        search.addWidget(self.query, 1)
+        search.addWidget(self.match_status)
+        search.addWidget(button("下一处", self._find_next, "taskAction"))
+        search.addWidget(button("关闭", self._close_find))
+        dismiss = QShortcut(QKeySequence("Esc"), self.find_panel)
+        dismiss.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        dismiss.activated.connect(self._close_find)
+        self.find_panel.hide()
+        body.addWidget(self.find_panel)
         self.pages = QStackedWidget()
         self.blank = BlankSheet()
         self.blank.requested.connect(self.create_model)
         self.editor = Editor()
+        find = QShortcut(QKeySequence.StandardKey.Find, self.editor)
+        find.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        find.activated.connect(self._open_find)
         self.builder = ModelBuilder()
         self.builder.importCsv.connect(self._csv)
         self.builder.edited.connect(self._from_builder)
@@ -186,13 +236,18 @@ class Studio(QWidget):
         self.log("选择模型类型，或在右侧描述要解决的问题。")
         for keys, callback in (
             ("Ctrl+O", self.open_file.click),
-            ("Ctrl+S", self.save_file.click),
+            ("Ctrl+Alt+S", self.save_file.click),
             ("Ctrl+L", self.toggle.click),
             ("F5", self.execute.click),
         ):
             shortcut = QShortcut(QKeySequence(keys), self)
             shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             shortcut.activated.connect(callback)
+
+    def heightForWidth(self, width: int) -> int:
+        # The surrounding QScrollArea must allow the chat and trace to shrink
+        # below their preferred heights. Each has its own vertical scrollbar.
+        return self.minimumSizeHint().height()
 
     def _inspector(self) -> QFrame:
         frame = QFrame()
@@ -224,6 +279,8 @@ class Studio(QWidget):
         self.table.setMinimumHeight(78)
         self.table.setObjectName("sheetTable")
         self.table.setAccessibleName("工作区变量")
+        self.table.setAlternatingRowColors(True)
+        self.table.setToolTip("双击变量定位到源码")
         self.table.cellDoubleClicked.connect(self._locate)
         layout.addWidget(self.table, 2)
         return frame
@@ -233,7 +290,8 @@ class Studio(QWidget):
         frame.setObjectName("consoleBar")
         layout = QVBoxLayout(frame)
         layout.setSpacing(4)
-        layout.setContentsMargins(14, 8, 14, 9)
+        layout.setContentsMargins(14, 8, 62, 9)
+        frame.setMinimumHeight(46)
         self.output = label("", "studioMessage")
         self.output.setWordWrap(True)
         self.output.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -247,17 +305,20 @@ class Studio(QWidget):
         layout.addWidget(self.command)
         return frame
 
-    def _drawer(self) -> QScrollArea:
+    def _drawer(self) -> QStackedWidget:
+        self.drawer_pages = QStackedWidget()
         pane = QFrame()
         pane.setObjectName("assistantPane")
-        pane.setFixedWidth(302)
+        pane.setFixedWidth(304)
         layout = QVBoxLayout(pane)
         layout.setContentsMargins(14, 12, 14, 14)
-        layout.setSpacing(9)
+        layout.setSpacing(6)
         header = QHBoxLayout()
         header.addWidget(label("建模助手", "sheetHeading"))
         header.addStretch()
         self.clear_chat = button("新对话", self._clear_chat)
+        self.past_chat = button("历史", lambda: None)
+        header.addWidget(self.past_chat)
         header.addWidget(self.clear_chat)
         header.addWidget(button("收起", self.toggle.click))
         layout.addLayout(header)
@@ -267,66 +328,164 @@ class Studio(QWidget):
         self.chat.setAccessibleName("建模对话记录")
         self.chat.setOpenLinks(False)
         self.chat.setMinimumHeight(60)
+        self.chat.verticalScrollBar().rangeChanged.connect(self._latest)
         layout.addWidget(self.chat, 1)
         self.welcome = QWidget()
         welcome = QVBoxLayout(self.welcome)
         welcome.setContentsMargins(6, 0, 6, 0)
         welcome.addStretch()
         welcome.addWidget(label("想解决什么问题？", "chatHeading"))
-        intro = label("写下目标、数据和限制条件。我会生成可编辑的模型，在本机检查并运行。")
+        intro = label(T.ASSISTANT_INTRO)
         intro.setWordWrap(True)
         welcome.addWidget(intro)
+        for example in ("直流电机调速 PID", "温度控制 PID", "水箱液位 PID"):
+            action = button(
+                example,
+                partial(self._example_prompt, example),
+                "providerButton",
+            )
+            welcome.addWidget(action, 0, Qt.AlignmentFlag.AlignLeft)
         welcome.addStretch()
         layout.addWidget(self.welcome, 1)
         self.chat.hide()
+        self.parameters = button("修改参数表", self._parameters, "providerButton")
+        self.parameters.hide()
+        self.trace = RunTrace(self.parameters)
+        layout.addWidget(self.trace)
         self.feedback = label("", "sheetHint")
         self.feedback.setWordWrap(True)
         layout.addWidget(self.feedback)
         self.provider = button("配置供应商", self.configure.emit, "providerButton")
-        layout.addWidget(self.provider, 0, Qt.AlignmentFlag.AlignLeft)
+        sources = QHBoxLayout()
+        sources.addWidget(self.provider, 1)
+        self.sample_form = SampleEditor()
+        self.paste_samples = button("粘贴拟合数据", self._samples, "providerButton")
+        sources.addWidget(self.paste_samples)
+        layout.addLayout(sources)
         composer = QFrame()
         composer.setObjectName("chatComposer")
         compose = QVBoxLayout(composer)
         compose.setContentsMargins(10, 8, 10, 10)
-        self.prompt = QPlainTextEdit()
+        self.prompt = ChatInput()
         self.prompt.setObjectName("assistantPrompt")
         self.prompt.setAccessibleName("一句话建模")
-        self.prompt.setPlaceholderText("描述建模需求…")
-        self.prompt.setFixedHeight(82)
+        self.prompt.setPlaceholderText("例如，帮我建一个电机 PID")
+        self.prompt.setToolTip(T.CHAT_KEYS)
+        self.prompt.setFixedHeight(62)
         compose.addWidget(self.prompt)
         actions = QHBoxLayout()
-        self.attach = QCheckBox("附带当前模型")
-        self.attach.setToolTip("发送完整的当前模型文档，供 AI 继续修改")
+        self.attach = QCheckBox("修改当前模型")
+        self.attach.toggled.connect(self._update_send)
+        self.attach.setToolTip("仅本次发送模型全文，先检查修改差异与本机试算结果，再决定是否应用")
         actions.addWidget(self.attach)
         actions.addStretch()
         self.send = button("生成并运行", self.generate, "focalAction")
-        self.send.setToolTip("发送问题给已选供应商 · Ctrl+Enter")
+        self.send.setToolTip(T.ASSISTANT_HINT)
+        self.stop = button("停止", self.cancelAssistant.emit, "taskAction")
+        actions.addWidget(self.stop)
         actions.addWidget(self.send)
+        self.prompt.textChanged.connect(self._update_send)
+        self.prompt.submitted.connect(self.send.click)
         compose.addLayout(actions)
         layout.addWidget(composer)
-        layout.addWidget(label("Ctrl+Enter  发送      Ctrl+L  切换侧栏"))
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setWidget(pane)
-        scroll.setFixedWidth(304)
+        links = QHBoxLayout()
+        self.recall = button("重用提问", self._recall, "providerButton")
+        self.recall.setToolTip("取回上次提问，修改后再发送")
+        self.recall.hide()
+        self.revert = button("恢复上个模型", self._revert, "providerButton")
+        self.revert.hide()
+        links.addWidget(self.recall)
+        links.addStretch()
+        links.addWidget(self.revert)
+        self.key_hint = label(T.CHAT_KEYS)
+        self.toggle.setToolTip("切换建模助手    Ctrl+L")
+        links.addWidget(self.key_hint)
+        layout.addLayout(links)
+        self.drawer_pages.addWidget(pane)
+        self.control_form = ControlEditor()
+        self.control_form.setObjectName("assistantPane")
+        self.control_form.back.connect(lambda: self.drawer_pages.setCurrentIndex(0))
+        self.control_form.applied.connect(lambda form: generate(self, form))
+        self.drawer_pages.addWidget(self.control_form)
+        self.sample_form.back.connect(lambda: self.drawer_pages.setCurrentIndex(0))
+        self.sample_form.applied.connect(lambda data: generate(self, samples=data))
+        self.drawer_pages.addWidget(self.sample_form)
+        self.drawer_pages.setFixedWidth(304)
         self.slide = QVariantAnimation(self)
         self.slide.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self.slide.valueChanged.connect(scroll.setFixedWidth)
-        self.slide.finished.connect(lambda: scroll.setVisible(self.toggle.isChecked()))
-        return scroll
+        self.slide.valueChanged.connect(self.drawer_pages.setFixedWidth)
+        self.slide.finished.connect(lambda: self.drawer_pages.setVisible(self.toggle.isChecked()))
+        return self.drawer_pages
+
+    def _samples(self) -> None:
+        self.sample_form.error.clear()
+        self.drawer_pages.setCurrentWidget(self.sample_form)
+        self.sample_form.data.setFocus()
+
+    def _example_prompt(self, text: str) -> None:
+        self.prompt.setPlainText(text)
+        self.prompt.setFocus()
+
+    def _update_send(self) -> None:
+        self.send.setText("预览修改" if self.attach.isChecked() else "生成并运行")
+        self.send.setToolTip(
+            "在副本上试算，确认后再应用并运行" if self.attach.isChecked() else T.ASSISTANT_HINT
+        )
+        self.send.setEnabled(not self._busy and bool(self.prompt.toPlainText().strip()))
+
+    def remember_question(self, text: str) -> None:
+        self._question = text
+        self.recall.show()
+        self.key_hint.hide()
+
+    def _recall(self) -> None:
+        if self.prompt.toPlainText() != self._question:
+            self.prompt.appendPlainText(self._question)
+        self.prompt.moveCursor(QTextCursor.MoveOperation.End)
+        self.prompt.setFocus()
+
+    def _revert(self) -> None:
+        if self._previous is None or self._busy:
+            return
+        if self._edited_in_place:
+            source, _, snapshot = self._previous
+            self.revise(source, snapshot)
+            self._page(self.editor)
+        else:
+            self.load(*self._previous)
+        self.log("已恢复生成前的模型源码，可切回搭建视图或重新运行。")
+
+    def revise(self, source: str, snapshot: JsonObject) -> None:
+        """One undoable editor transaction, preserving the document's identity."""
+        self.builder.reset_history()
+        self.editor.replace_text(source)
+        self.snapshot = snapshot
+        self._followup = ""
 
     def _clear_chat(self) -> None:
+        self._question = ""
+        self._last_input = ""
+        self._previous = None
+        self.recall.hide()
+        self.revert.hide()
+        self.key_hint.show()
+        self.sample_form.data.clear()
+        self.sample_form.error.clear()
+        self.drawer_pages.setCurrentIndex(0)
+        self.control_enabled = False
+        self.parameters.hide()
+        self.trace.clear()
         self.chat.clear()
         self.chat.hide()
         self.prompt.clear()
         self.welcome.show()
+        self.chatReset.emit()
         self._followup = self._last_request = ""
         self.attach.setChecked(False)
-        self.feedback.clear()
+        self.feedback.setText(T.ASSISTANT_HINT)
 
     def _message(self, sender: str, text: str) -> None:
+        self.messageAdded.emit(sender, text)
         self.welcome.hide()
         self.chat.show()
         cursor = self.chat.textCursor()
@@ -342,7 +501,11 @@ class Studio(QWidget):
         cursor.insertText(text, fmt)
         self.chat.setTextCursor(cursor)
         self.chat.ensureCursorVisible()
-        QTimer.singleShot(0, self.chat, self.chat.ensureCursorVisible)
+        QTimer.singleShot(0, self.chat, self._latest)
+
+    def _latest(self) -> None:
+        bar = self.chat.verticalScrollBar()
+        bar.setValue(bar.maximum())
 
     def _toggle(self) -> None:
         self.show_drawer(self.toggle.isChecked(), True)
@@ -383,11 +546,11 @@ class Studio(QWidget):
             self.attach.setChecked(False)
         self.connection = connection
         title = self.provider.fontMetrics().elidedText(
-            connection.label, Qt.TextElideMode.ElideRight, 142
+            connection.label, Qt.TextElideMode.ElideRight, 78
         )
         self.provider.setText(title + "    ·    连接设置")
         self.provider.setToolTip(connection.label)
-        self.feedback.setText("" if connection.address else "首次使用请先设置模型连接。")
+        self.feedback.setText(T.ASSISTANT_HINT)
 
     def set_expert(self, expert: bool) -> None:
         self.expert = expert
@@ -404,18 +567,55 @@ class Studio(QWidget):
             self.builder,
             self.title_bar,
             self.command,
-            self.send,
-            self.prompt,
+            self.recall,
+            self.revert,
             self.provider,
             self.clear_chat,
+            self.past_chat,
+            self.control_form,
+            self.sample_form,
+            self.paste_samples,
+            self.parameters,
+            self.welcome,
         ):
             w.setEnabled(not busy)
+        self._update_send()
+        pending = busy and (self._ai_pending or self.solving_proposal)
+        self.stop.setVisible(pending)
+        self.send.setVisible(not pending)
         self.editor.setReadOnly(busy)
         ready = not busy and not self.editor.document().isEmpty()
         self.execute.setEnabled(ready)
         self.validate.setEnabled(ready)
         self.attach.setEnabled(ready)
         self.save_file.setEnabled(ready)
+
+    def _open_find(self) -> None:
+        self.find_panel.show()
+        selection = self.editor.textCursor().selectedText()
+        if selection:
+            self.query.setText(selection)
+        self.query.setFocus()
+        self.query.selectAll()
+
+    def _close_find(self) -> None:
+        self.find_panel.hide()
+        self.editor.setFocus()
+
+    def _find_next(self) -> None:
+        text = self.query.text()
+        if not text:
+            return
+        document = self.editor.document()
+        match = document.find(text, self.editor.textCursor().selectionEnd())
+        if match.isNull():
+            match = document.find(text)
+        if match.isNull():
+            self.match_status.setText(W.NOT_FOUND)
+            return
+        self.match_status.clear()
+        self.editor.setTextCursor(match)
+        self.editor.centerCursor()
 
     def _cursor(self) -> None:
         cursor = self.editor.textCursor()
@@ -425,6 +625,11 @@ class Studio(QWidget):
         if not (removed or added):
             return
         self.plot_jobs.cancel()
+        self._previous = None
+        self.revert.hide()
+        self.control_enabled = False
+        self.parameters.hide()
+        self.drawer_pages.setCurrentIndex(0)
         self.inspector.hide()
         self.charts.hide()
         self.title.setText(self._name + "   ·   已修改")
@@ -452,6 +657,8 @@ class Studio(QWidget):
         self.visual.setChecked(page is self.builder)
         self.command.setVisible(self.expert and page is self.editor)
         self.position.setVisible(page is self.editor)
+        self.find_source.setVisible(page is self.editor)
+        self.find_panel.hide()
         if page is self.editor:
             self.editor.setFocus()
 
@@ -480,19 +687,35 @@ class Studio(QWidget):
         if widget and self.builder.isAncestorOf(widget):
             widget.clearFocus()
 
-    def load(self, source: str, name: str, snapshot: JsonObject | None = None) -> None:
+    def load(
+        self, source: str, name: str, snapshot: JsonObject | None = None, *, named: bool = False
+    ) -> None:
+        self._previous = None
+        self.revert.hide()
+        self.loading = True
         self._name = name
         self.builder.reset_history()
         self._page(self.editor)
         self._followup = ""
-        self.editor.replace_text(source)
+        # A model owns its own undo history. Never make the previous document
+        # the first Ctrl+Z operation of the newly loaded model.
+        self.editor.setPlainText(source)
         self.active = None
         self.inspector.hide()
         self.title.setText(name)
+        self.title.setToolTip(name)
         self.snapshot = snapshot or {}
+        self.drawer_pages.setCurrentIndex(0)
+        self.control_enabled = skill_info(self.snapshot)[0] is not None
+        self.parameters.setVisible(self.control_enabled)
+        if not self._ai_pending:
+            self.trace.clear()
+            self.trace.setVisible(self.control_enabled)
         self.attach.setChecked(False)
         self.editor.setFocus()
         self._cursor()
+        self.loading = False
+        self.documentLoaded.emit(source, name if named else "")
         self.log("已载入文档   ·   Ctrl+Enter 运行，Ctrl+Z 撤销。")
 
     def reset(self) -> None:
@@ -548,14 +771,31 @@ class Studio(QWidget):
         set_property(self.output, "state", "bad" if error else "")
 
     def fail(self, message: str) -> None:
-        self.log(message, True)
+        if self._ai_pending and self.drawer_pages.currentWidget() in (
+            self.control_form,
+            self.sample_form,
+        ):
+            self.log("当前模型保持不变，可调整右侧输入后重新运行。")
+        else:
+            self.log(message, True)
+        if self._ai_pending or self.solving_proposal:
+            self.trace.finish(message)
+        if self.solving_proposal:
+            self.solving_proposal = False
+            self._message("本机求解", message)
+            self.feedback.clear()
         if self._ai_pending:
             self._message("建模助手", message)
             self.feedback.clear()
-            if message.startswith("请补充或调整条件"):
+            if self.drawer_pages.currentWidget() is self.control_form:
+                self.control_form.show_error(message)
+            elif self.drawer_pages.currentWidget() is self.sample_form:
+                self.sample_form.error.setText(message)
+            elif message.startswith("请补充或调整条件"):
                 self._followup = self._last_request + "\n助手追问：" + message + "\n补充："
-            else:
+            elif self.prompt.document().isEmpty():
                 self.prompt.setPlainText(self._last_input)
+                self.prompt.moveCursor(QTextCursor.MoveOperation.End)
         self._ai_pending = False
 
     def _open(self) -> None:
@@ -570,7 +810,7 @@ class Studio(QWidget):
             return file.read_text(encoding="utf-8-sig")
 
         def opened(text: str) -> None:
-            self.load(text, file.stem if template else file.name)
+            self.load(text, file.stem if template else file.name, named=True)
             if template:
                 self._show_builder()
 
@@ -632,43 +872,16 @@ class Studio(QWidget):
             )
 
     def generate(self) -> None:
-        if self._busy:
-            return
-        self._flush_edit()
-        self._last_input = self.prompt.toPlainText().strip()
-        if not self._last_input:
-            self.feedback.setText("写下需要建模或调整的问题。")
-            self.prompt.setFocus()
-            return
-        sentence = self._followup + self._last_input
-        self._last_request = sentence
-        source = self.editor.toPlainText() if self.attach.isChecked() else ""
-        connection = self.connection
-        self._ai_pending = True
-        self._message("我", self._last_input)
-        self.prompt.clear()
-        self.feedback.setText("正在生成模型…")
-        self.log("正在请求 " + connection.label + "，可取消任务。")
+        generate(self)
 
-        def generate(stop: Callable[[], bool]) -> tuple[ScriptModel, JsonObject, Blueprint]:
-            draft, snapshot = generate_script(connection, sentence, source, stop)
-            return draft, snapshot, read_blueprint(draft)
-
-        def accepted(result: tuple[ScriptModel, JsonObject, Blueprint]) -> None:
-            draft, snapshot, sheet = result
-            if source:
-                snapshot["parent_revision_id"] = self.snapshot.get("revision_id")
-            self.load(draft.source, "AI 模型", snapshot)
-            self._install_sheet(sheet)
-            self._message(
-                connection.model or connection.label,
-                "已建好模型，正在本机求解。可在「搭建」中调整参数。",
-            )
-            self.feedback.clear()
-            self._ai_pending = False
-            self._accept(draft, True)
-
-        self.jobs.start(generate, accepted)
+    def _parameters(self) -> None:
+        skill, values = skill_info(self.snapshot)
+        if skill and self.control_enabled:
+            if self.trace.toggle.isChecked():
+                self.trace.toggle.click()
+            self.control_form.populate(skill, values)
+            self.drawer_pages.setCurrentWidget(self.control_form)
+            self.control_form.entries["target"].setFocus()
 
     def run(self, execute: bool) -> None:
         if self._busy:
@@ -683,6 +896,10 @@ class Studio(QWidget):
         for row, values in enumerate(rows):
             for col, text in enumerate(values):
                 item = QTableWidgetItem(text)
+                if col == 1:
+                    item.setTextAlignment(
+                        Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+                    )
                 item.setToolTip(text)
                 self.table.setItem(row, col, item)
 
@@ -723,7 +940,7 @@ class Studio(QWidget):
             self.response.set_response(solution)
             self._rows(
                 tuple(
-                    (k, f"{v:.6g}")
+                    (W.RESPONSE_FIELDS.get(k, k), f"{v:.6g}")
                     for k, v in solution.scores.items()
                     if isinstance(v, int | float)
                 )
@@ -732,11 +949,13 @@ class Studio(QWidget):
         elif solution.solve_status not in ("optimal", "local_converged", "fitted"):
             self.charts.hide()
             self.result_title.setText("模型字段")
-            self.fail(
-                " · ".join(
-                    [str(solution.solve_status), *(issue.message for issue in solution.issues)]
-                )
-            )
+            message = solve_hint(solution.solve_status)
+            self.log(message)
+            if self.solving_proposal:
+                self.solving_proposal = False
+                self.trace.finish(message)
+                self._message("本机求解", message)
+                self.feedback.setText("可调整条件后重新运行。")
             return
         else:
             if isinstance(solution, FitSolution):
@@ -759,8 +978,23 @@ class Studio(QWidget):
             self._rows(tuple((k, f"{v:.9g}") for k, v in values.items()))
         self.log(message + "    ·    修订 " + str(self.snapshot.get("revision_id", ""))[:12])
         if self.snapshot.get("source") == "natural_language":
+            if self.solving_proposal:
+                self.solving_proposal = False
+                self.trace.finish("本机求解完成")
+            skill, _ = skill_info(self.snapshot)
+            if skill and isinstance(solution, TimeResponse):
+                message = f"目标 {solution.target:g}，终值 {solution.output[-1]:.6g} {skill.unit}"
+                if self.snapshot.get("operating_limit"):
+                    message += "\n" + str(self.snapshot["operating_limit"])
+            if isinstance(solution, FitSolution) and self.snapshot.get("skill") == "fit_samples":
+                message += "\n" + "，".join(
+                    f"{k} = {v:.6g}" for k, v in solution.parameters.items()
+                )
             self._message("本机求解", message)
-            self.feedback.setText("勾选「附带当前模型」可继续调整。")
+            hint = "勾选「修改当前模型」可继续调整。"
+            if self.snapshot.get("skill") == "fit_samples":
+                hint = "点击「粘贴拟合数据」可更换样本。"
+            self.feedback.setText(T.CONTROL_RESULT_HINT if skill else hint)
 
     def _draw_fit(self, plot: FitPlot) -> None:
         self.charts.show()

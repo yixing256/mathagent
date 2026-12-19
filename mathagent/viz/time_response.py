@@ -126,6 +126,10 @@ class TimeResponseChart(QWidget):
 
     def _tracks(self) -> tuple[QRectF, QRectF]:
         left, top, bottom, gap = 62.0, 64.0, 46.0, 34.0
+        metrics = self.fontMetrics()
+        for low, high in self._ranges:
+            for i in range(5):
+                left = max(left, 13.0 + metrics.horizontalAdvance(f"{low+(high-low)*i/4:.4g}"))
         height = max(35.0, (self.height() - top - bottom - gap) / 2)
         width = max(40.0, self.width() - left - 24.0)
         return (
@@ -187,7 +191,7 @@ class TimeResponseChart(QWidget):
             painter.drawText(
                 QRectF(3, y - metrics.height() / 2, rect.left() - 13, metrics.height()),
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                f"{low + (high - low) * ratio:.3g}",
+                f"{low + (high - low) * ratio:.4g}",
             )
         if channel == 0:
             return

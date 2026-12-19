@@ -139,7 +139,7 @@ class LLMClient:
             # 用户已经点了停止：连请求都不要发，别白花一次调用。
             raise LLMError(LLMErrorCode.CANCELED, "stopped before sending the request")
         caps = self._capabilities_for(request)
-        extra = self._thinking_extra(caps)
+        extra = self._thinking_extra(caps, request.prefer_thinking)
         base_url, api_key = self.resolve()
         url = _endpoint(self.profile, base_url)
         headers = _headers(self.profile, api_key)
@@ -196,7 +196,7 @@ class LLMClient:
                 self.transport.wait(delay, stopped_or_expired)
                 attempt += 1
 
-    def _thinking_extra(self, caps: Capabilities) -> dict[str, Any] | None:
+    def _thinking_extra(self, caps: Capabilities, prefer: bool = False) -> dict[str, Any] | None:
         """仅向声明支持该开关的 OpenAI 兼容模型发送私有字段。"""
         if self._thinking_mode == "never":
             return None
@@ -204,11 +204,18 @@ class LLMClient:
             caps.require("thinking")
         if self.profile.protocol != "openai" or not caps.supports("thinking"):
             return None
-        return {"thinking": {"type": "enabled" if self._thinking_mode == "on" else "disabled"}}
+        enabled = self._thinking_mode == "on" or (self._thinking_mode == "auto" and prefer)
+        if not enabled and self.profile.name == "deepseek":
+            return None
+        return {"thinking": {"type": "enabled" if enabled else "disabled"}}
 
     # ---- 非流式（同一条链路，只是把整段当一个 text_delta）----
     def complete(
-        self, request: LLMRequest, should_stop: Callable[[], bool] | None = None
+        self,
+        request: LLMRequest,
+        should_stop: Callable[[], bool] | None = None,
+        *,
+        on_thinking: Callable[[str], None] | None = None,
     ) -> LLMResponse:
         started = time.monotonic()
         text: list[str] = []
@@ -218,6 +225,8 @@ class LLMClient:
         for chunk in self.stream(request, should_stop):
             if chunk.kind is ChunkKind.TEXT_DELTA:
                 text.append(chunk.text)
+            elif chunk.kind is ChunkKind.THINKING_DELTA and on_thinking is not None:
+                on_thinking(chunk.text)
             elif chunk.kind is ChunkKind.TOOL_DELTA and chunk.tool_call is not None:
                 tool_calls = _merge_tool_call(tool_calls, chunk.tool_call)
             elif chunk.kind is ChunkKind.USAGE and chunk.usage is not None:

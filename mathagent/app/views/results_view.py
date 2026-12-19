@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TypeVar, cast
 
-from PySide6.QtCore import QSignalBlocker, QTimer, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -21,13 +21,16 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
+from mathagent.app.i18n import workspace as W
 from mathagent.app.i18n import zh_CN as T
+from mathagent.app.views.orbit import Contours
 from mathagent.app.views.widgets import (
     kpi_card,
     make_card,
@@ -45,6 +48,7 @@ from mathagent.services.model_codec import AnySolution, decode_model, decode_sol
 from mathagent.services.model_script import fit_plot
 from mathagent.services.project_store import ProjectStore
 from mathagent.services.solution_view import run_from_solution
+from mathagent.services.solve_feedback import solve_hint, status_label
 from mathagent.viz.fit_chart import FitChart
 from mathagent.viz.result_plot import BarChart, BarSeries, save_png, value_series
 from mathagent.viz.time_response import TimeResponseChart
@@ -64,13 +68,15 @@ DIAG_HEADERS: tuple[str, ...] = (
 
 
 def _fmt(value: float | None) -> str:
-    return "—" if value is None else f"{value:.6g}"
+    return "—" if value is None else f"{value or 0:.6g}"
 
 
 class ResultsView(QWidget):
     """结果页；所有状态由 main_window 经 SolveBridge 信号驱动。"""
 
     runSelected = Signal(str)
+    explainRequested = Signal()
+    buildRequested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -85,15 +91,35 @@ class ResultsView(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(12)
-        card, layout = make_card(T.RUN_TITLE, T.RUN_HINT)
+        card, layout = make_card(T.RUN_TITLE)
+        card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        layout.setSpacing(6)
 
         self._history = QComboBox()
         self._history.setPlaceholderText("选择历史运行")
         self._history.setAccessibleName("历史运行")
-        self._history.currentTextChanged.connect(self._select_run)
-        layout.addWidget(self._history)
+        self._history.currentIndexChanged.connect(
+            lambda _: self._select_run(str(self._history.currentData() or ""))
+        )
+        header = QHBoxLayout()
+        header.addWidget(self._history, 1)
+        self.preview_caption = QLabel()
+        self.preview_caption.setMinimumWidth(0)
+        self.preview_caption.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.preview_caption.hide()
+        header.addWidget(self.preview_caption, 1)
         self._pill = status_pill(T.STATUS_IDLE)
-        layout.addWidget(self._pill)
+        header.addWidget(self._pill)
+        layout.addLayout(header)
+        self._build = QPushButton("前往模型搭建")
+        self._build.setObjectName("quietAction")
+        self._build.clicked.connect(self.buildRequested.emit)
+        self._explain = QPushButton("解读结果")
+        self._explain.setObjectName("focalAction")
+        self._explain.clicked.connect(self.explainRequested.emit)
+        self._explain.hide()
+        self._build.hide()
+        header.addWidget(self._build, 0, Qt.AlignmentFlag.AlignRight)
 
         kpi_row = QWidget()
         kpi_layout = QHBoxLayout(kpi_row)
@@ -110,26 +136,33 @@ class ResultsView(QWidget):
             self._kpi_violation,
         ):
             kpi_layout.addWidget(card_widget)
+        self._metrics = kpi_row
         layout.addWidget(kpi_row)
 
         self._chart = BarChart()
-        layout.addWidget(self._chart)
+        self._chart.setMinimumHeight(161)
+        layout.addWidget(self._chart, 3)
         self._response_chart = TimeResponseChart()
-        layout.addWidget(self._response_chart)
+        layout.addWidget(self._response_chart, 3)
         self._response_chart.hide()
         self._fit_chart = FitChart()
         self._fit_chart.hide()
-        layout.addWidget(self._fit_chart)
+        layout.addWidget(self._fit_chart, 3)
 
         self._diag_title = section_title(T.RUN_DIAGNOSTICS)
         layout.addWidget(self._diag_title)
         self._diag = QTableWidget()
+        self._diag.setObjectName("dataGrid")
+        self._diag.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._diag.setAlternatingRowColors(True)
+        self._diag.setShowGrid(False)
+        self._diag.setAccessibleName(T.RUN_DIAGNOSTICS)
         self._diag.setColumnCount(len(DIAG_HEADERS))
         self._diag.setHorizontalHeaderLabels(list(DIAG_HEADERS))
         self._diag.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self._diag.verticalHeader().setVisible(False)
         self._diag.setMinimumHeight(110)
-        layout.addWidget(self._diag)
+        layout.addWidget(self._diag, 2)
 
         export_row = QWidget()
         export_layout = QHBoxLayout(export_row)
@@ -147,15 +180,29 @@ class ResultsView(QWidget):
         export_layout.addWidget(self._export_csv)
         export_layout.addWidget(self._export_png)
         export_layout.addWidget(self._export_json)
-        export_layout.addStretch(1)
-        layout.addWidget(export_row)
+        header.addWidget(export_row)
+        header.addWidget(self._explain)
+        self._exports = export_row
 
-        self._message = QLabel(T.RUN_IDLE)
+        self._message = QLabel(W.RESULTS_EMPTY)
         self._message.setObjectName("hint")
         self._message.setWordWrap(True)
         layout.addWidget(self._message)
+        self._empty = Contours()
+        layout.addWidget(self._empty, 1)
         root.addWidget(card)
-        root.addStretch(1)
+        self._navigation = False
+        self._grouped = False
+        self.show_idle()
+
+    def enable_navigation(self) -> None:
+        self._navigation = True
+        self._build.setVisible(self._record is None)
+        self._explain.setVisible(self._record is not None)
+
+    def use_run_tree(self, enabled: bool) -> None:
+        self._grouped = enabled
+        self._history.setVisible(not enabled and self._history.count() > 0)
 
     @staticmethod
     def _set_kpi(card: QFrame, value: str) -> None:
@@ -221,8 +268,14 @@ class ResultsView(QWidget):
             if run_id not in manifest.run_ids:
                 run_id = manifest.run_ids[-1] if manifest.run_ids else None
             with QSignalBlocker(self._history):
-                self._history.addItems(list(reversed(manifest.run_ids)))
-                self._history.setCurrentIndex(self._history.findText(run_id) if run_id else -1)
+                for number, ident in reversed(list(enumerate(manifest.run_ids, 1))):
+                    caption = (
+                        f"运行 {number}    /    {ident[4:12]}"
+                        if ident.startswith("run-")
+                        else ident
+                    )
+                    self._history.addItem(caption, ident)
+                self._history.setCurrentIndex(self._history.findData(run_id) if run_id else -1)
             if run_id:
                 self._select_run(run_id)
 
@@ -233,6 +286,9 @@ class ResultsView(QWidget):
         store = self._store
         if not run_id or store is None:
             return
+
+        self._message.setText("正在读取所选运行…")
+        self._build.hide()
 
         def load() -> tuple[RunRecord, AnySolution | None, str, FitPlot | None]:
             record = store.load_run(run_id)
@@ -261,15 +317,27 @@ class ResultsView(QWidget):
             record, solution, self._summary, plot = data
             self._record = record
             if solution is None:
-                self._message.setText(record.error or record.status)
-                self._set_pill(self._pill, record.status, "warn")
-                self._set_kpi(self._kpi_status, record.status)
+                label = status_label(record.status)
+                self._message.setText(record.error or label)
+                self._set_pill(self._pill, label, "warn")
+                self._set_kpi(self._kpi_status, label)
             else:
                 self.set_solution(run_id, solution)
                 if plot:
                     self._chart.hide()
                     self._fit_chart.show()
                     self._fit_chart.display(plot)
+            self._exports.show()
+            self._explain.setVisible(self._navigation)
+            self._explain.setEnabled(True)
+            self._build.hide()
+            self._history.setToolTip(f"{record.created_at}  ·  {run_id}")
+            idx = self._history.currentIndex()
+            if idx >= 0 and run_id.startswith("run-"):
+                stamp = record.created_at.replace("T", " ")[:19]
+                self._history.setItemText(
+                    idx, f"运行 {self._history.count()-idx}    /    {stamp}    /    {run_id[4:12]}"
+                )
             self._export_csv.setEnabled(True)
             self._export_json.setEnabled(True)
             self.runSelected.emit(run_id)
@@ -277,6 +345,8 @@ class ResultsView(QWidget):
         self._background(load, display)
 
     def _clear_result(self) -> None:
+        self.preview_caption.clear()
+        self.preview_caption.hide()
         self._revision += 1
         self._solution = None
         self._record = None
@@ -284,6 +354,19 @@ class ResultsView(QWidget):
         self._diag.setRowCount(0)
         self._chart.set_series(BarSeries((), ()))
         self._set_response_layout(False)
+        for part in (
+            self._metrics,
+            self._chart,
+            self._diag,
+            self._diag_title,
+            self._exports,
+            self._build,
+        ):
+            part.hide()
+        self._empty.show()
+        self._explain.hide()
+        self._explain.setEnabled(False)
+        self._history.setToolTip("")
         for card in (self._kpi_objective, self._kpi_status, self._kpi_iter, self._kpi_violation):
             self._set_kpi(card, "—")
         for button in (self._export_csv, self._export_json, self._export_png):
@@ -292,7 +375,9 @@ class ResultsView(QWidget):
 
     def show_idle(self) -> None:
         self._clear_result()
-        self._message.setText(T.RUN_IDLE)
+        self._build.setVisible(self._navigation)
+        self._history.setVisible(self._history.count() > 0 and not self._grouped)
+        self._message.setText(W.RESULTS_EMPTY)
         set_property(self._message, "state", "")
         self._set_pill(self._pill, T.STATUS_IDLE, "")
 
@@ -308,11 +393,16 @@ class ResultsView(QWidget):
         self._clear_result()
         with QSignalBlocker(self._history):
             self._history.setCurrentIndex(-1)
+        self._build.setVisible(self._navigation)
         self._message.setText(T.RUN_FAILED.format(reason=reason))
         set_property(self._message, "state", "bad")
         self._set_pill(self._pill, T.STATUS_ERROR, "bad")
 
     def set_solution(self, run_id: str, solution: AnySolution) -> None:
+        self._empty.hide()
+        self._metrics.show()
+        self._exports.show()
+        self._build.hide()
         self._solution = solution
         self._set_response_layout(isinstance(solution, TimeResponse))
         if isinstance(solution, TimeResponse):
@@ -341,11 +431,15 @@ class ResultsView(QWidget):
             values = solution.values
             diagnostics = solution.diagnostics
         self._set_kpi(self._kpi_objective, _fmt(objective) if valid else "—")
-        self._set_kpi(self._kpi_status, str(solution.solve_status))
+        label = status_label(solution.solve_status)
+        self._set_kpi(self._kpi_status, label)
         self._set_kpi(self._kpi_iter, _fmt(solution.metrics.iterations))
         violation = solution.max_violation if isinstance(solution, Solution) else None
         self._set_kpi(self._kpi_violation, _fmt(violation))
         self._chart.set_series(value_series(values) if valid else BarSeries((), ()))
+        self._chart.setVisible(bool(valid and values))
+        self._diag_title.setVisible(bool(diagnostics))
+        self._diag.setVisible(bool(diagnostics))
         self._render_diagnostics(diagnostics)
         self._export_png.setEnabled(bool(valid and values))
         if valid:
@@ -353,10 +447,9 @@ class ResultsView(QWidget):
             set_property(self._message, "state", "ok")
             self._set_pill(self._pill, T.STATUS_DONE, "ok")
         else:
-            text = T.RUN_NO_OPTIMAL.format(status=solution.solve_status)
-            self._message.setText(" · ".join([text, *(issue.message for issue in solution.issues)]))
+            self._message.setText(solve_hint(solution.solve_status))
             set_property(self._message, "state", "warn")
-            self._set_pill(self._pill, str(solution.solve_status), "warn")
+            self._set_pill(self._pill, label, "warn")
 
     def _set_response_layout(self, dynamic: bool) -> None:
         self._fit_chart.hide()
@@ -379,7 +472,9 @@ class ResultsView(QWidget):
         for row, diagnostic in enumerate(diagnostics):
             values = (
                 diagnostic.entity_id,
-                diagnostic.kind,
+                {"constraint": "约束", "lower_bound": "下界", "upper_bound": "上界"}.get(
+                    diagnostic.kind, diagnostic.kind
+                ),
                 _fmt(diagnostic.actual),
                 _fmt(diagnostic.limit),
                 _fmt(diagnostic.slack),
@@ -388,7 +483,13 @@ class ResultsView(QWidget):
                 diagnostic.unit,
             )
             for col, value in enumerate(values):
-                self._diag.setItem(row, col, QTableWidgetItem(value))
+                item = QTableWidgetItem(value)
+                if 2 <= col <= 6:
+                    item.setTextAlignment(
+                        Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+                    )
+                item.setToolTip(value)
+                self._diag.setItem(row, col, item)
 
     def export_csv(self) -> None:
         self._export("csv")

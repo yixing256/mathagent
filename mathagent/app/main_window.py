@@ -38,11 +38,13 @@ from mathagent.app.views.import_view import ImportView
 from mathagent.app.views.mode_gate import ModeGate
 from mathagent.app.views.model_view import ModelView
 from mathagent.app.views.results_view import ResultsView
+from mathagent.core.contracts import JsonObject
 from mathagent.services import modeling
 from mathagent.services.model_codec import AnySolution
 from mathagent.services.modeling import ModelProposal
 from mathagent.services.project_store import ProjectExistsError, ProjectStore
 from mathagent.services.resources import load_stylesheet, tokens_for
+from mathagent.services.solve_feedback import status_label
 from mathagent.services.solve_service import SolveRequest
 
 SETTINGS_ORG = "MathAgent"
@@ -200,7 +202,7 @@ class MainWindow(QMainWindow):
         stack = QStackedWidget()
         stack.setObjectName("paneStack")
         self._model_view = ModelView()
-        self._import_view = ImportView()
+        self._import_view: QWidget = ImportView()
         self._results_view = ResultsView()
         self._ai_view = AiView()
         self._about_view = AboutView()
@@ -228,6 +230,7 @@ class MainWindow(QMainWindow):
         self._bridge.resultReady.connect(self._on_result)
         self._bridge.failed.connect(self._on_failed)
         self._bridge.settled.connect(self._on_settled)
+        assert isinstance(self._import_view, ImportView)
         self._import_view.modelReady.connect(self._imported)
         self._model_view.sentenceSubmitted.connect(self._build_sentence)
         self._model_view.modelChanged.connect(self._model_changed)
@@ -341,6 +344,9 @@ class MainWindow(QMainWindow):
 
         self._jobs.start(open_default, opened)
 
+    def _snapshot(self, raw: JsonObject) -> JsonObject:
+        return raw
+
     def _solve_proposal(self, proposal: ModelProposal) -> None:
         if self._store is None:
             self._open_default(lambda: self._solve_proposal(proposal))
@@ -351,7 +357,7 @@ class MainWindow(QMainWindow):
                 proposal.request,
                 store=self._store,
                 run_id=self._current_run_id,
-                input_snapshot=proposal.snapshot,
+                input_snapshot=self._snapshot(proposal.snapshot),
             )
             self._task_projects[self._active_task] = self._store
             self._proposal = proposal
@@ -391,7 +397,7 @@ class MainWindow(QMainWindow):
         message = (
             T.RUN_OK
             if solution.solve_status in {"optimal", "local_converged", "fitted"}
-            else str(solution.solve_status)
+            else status_label(solution.solve_status)
         )
         self._model_view.set_modeling_message(message)
         self._vm.set_status("done", message)

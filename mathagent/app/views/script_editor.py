@@ -6,23 +6,19 @@ import re
 from collections.abc import Callable
 
 from PySide6.QtCore import (
-    QEasingCurve,
     QEvent,
     QObject,
     QPointF,
     QSignalBlocker,
     Qt,
-    QVariantAnimation,
     Signal,
 )
 from PySide6.QtGui import (
     QColor,
-    QLinearGradient,
     QPainter,
     QPainterPath,
     QPaintEvent,
     QPen,
-    QShowEvent,
     QSyntaxHighlighter,
     QTextCursor,
 )
@@ -32,11 +28,11 @@ from PySide6.QtWidgets import (
     QLabel,
     QPlainTextEdit,
     QPushButton,
-    QStyle,
     QVBoxLayout,
     QWidget,
 )
 
+from mathagent.app.views.orbit import Orbit
 from mathagent.services.resources import Theme, tokens_for
 
 STARTERS = {
@@ -61,66 +57,6 @@ def button(text: str, action: Callable[[], None], role: str = "studioAction") ->
     item.setObjectName(role)
     item.clicked.connect(action)
     return item
-
-
-class Contours(QWidget):
-    """A family of swept cubic curves, drawn once on first entry."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.colors = tokens_for("dark")
-        self.paths: list[QPainterPath] = []
-        for i in range(43):
-            t = i / 42
-            path = QPainterPath(QPointF(45 + 66 * t, 216 + 69 * t))
-            path.cubicTo(
-                12 + 35 * t, 51 + 52 * t, 179 + 32 * t, -19 + 110 * t, 240 + 38 * t, 137 + 106 * t
-            )
-            path.cubicTo(
-                298 + 19 * t, 285 + 110 * t, 437 + 49 * t, 365 - 67 * t, 459 - 32 * t, 190 - 101 * t
-            )
-            path.cubicTo(
-                478 - 53 * t, 39 - 32 * t, 329 - 20 * t, 24 + 59 * t, 243 - 74 * t, 210 + 38 * t
-            )
-            path.cubicTo(
-                163 - 55 * t, 383 - 20 * t, 69 + 65 * t, 336 - 30 * t, 45 + 66 * t, 216 + 69 * t
-            )
-            self.paths.append(path)
-        self.reveal = QVariantAnimation(self)
-        self.reveal.setDuration(740)
-        self.reveal.setStartValue(0.0)
-        self.reveal.setEndValue(1.0)
-        self.reveal.setEasingCurve(QEasingCurve.Type.OutExpo)
-        self.reveal.valueChanged.connect(lambda _: self.update())
-        self._seen = False
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-
-    def showEvent(self, event: QShowEvent) -> None:
-        super().showEvent(event)
-        if not self._seen and self.style().styleHint(QStyle.StyleHint.SH_Widget_Animate):
-            self.reveal.start()
-        self._seen = True
-
-    def paintEvent(self, event: QPaintEvent) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        progress = (
-            self.reveal.currentValue() if self.reveal.state() == self.reveal.State.Running else 1.0
-        )
-        painter.translate(self.width() * 0.5, self.height() * 0.5)
-        scale = min(self.width() / 510, self.height() / 475, 1.65)
-        painter.scale(scale, scale)
-        painter.rotate(-24 + 9 * progress)
-        painter.translate(-250, -188)
-        gradient = QLinearGradient(39, 255, 452, 88)
-        gradient.setColorAt(0, QColor(self.colors["ws_accent"]))
-        gradient.setColorAt(0.48, QColor(self.colors["ws_trace"]))
-        gradient.setColorAt(1, QColor(self.colors["ws_orbit"]))
-        for i, path in enumerate(self.paths):
-            painter.setOpacity(0.75 if i % 7 else 1.0)
-            painter.setPen(QPen(gradient, 0.9 if i % 7 else 1.5))
-            painter.drawPath(path.translated(0, (1 - progress) * (i - 21) * 2.5))
-        painter.end()
 
 
 class FamilyMark(QWidget):
@@ -188,6 +124,7 @@ class BlankSheet(QFrame):
             action = QPushButton()
             action.setObjectName("newModel")
             action.setAccessibleName(title)
+            action.setAccessibleDescription(description)
             action.setCursor(Qt.CursorShape.PointingHandCursor)
             action.setMinimumHeight(55)
             action.clicked.connect(lambda checked=False, k=key: self.requested.emit(k))
@@ -212,8 +149,8 @@ class BlankSheet(QFrame):
         )
         layout.addStretch()
         outer.addWidget(group, 5)
-        self.art = Contours()
-        outer.addWidget(self.art, 10)
+        self.art = Orbit()
+        outer.addWidget(self.art, 11)
         outer.addStretch(1)
 
     def set_theme(self, colors: dict[str, str]) -> None:

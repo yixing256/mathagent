@@ -9,9 +9,10 @@ from mathagent import __main__ as entry
 from mathagent.ai.secure_store import MemoryStore
 from mathagent.app.workspace_window import WorkspaceWindow
 from mathagent.services import providers
+from mathagent.services.project_file import ProjectFile
 from mathagent.services.project_store import ProjectStore
 from PySide6.QtCore import QSettings, Qt
-from PySide6.QtWidgets import QApplication, QFileDialog, QLineEdit
+from PySide6.QtWidgets import QApplication, QFileDialog, QLineEdit, QMessageBox
 from pytestqt.qtbot import QtBot
 
 from tests.contract.helpers import FAKE_ENV, FAKE_KEY, transport_returning
@@ -42,8 +43,9 @@ def test_shared_workbench(
     window._layout_buttons["pub"].click()
     window._theme_button.click()
     project = tmp_path / "泵站流量设计"
-    project.mkdir()
-    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_: str(project))
+    project = project.with_suffix(".mathagent")
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Discard)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(project), ""))
     window._project_menu.actions()[0].trigger()
     qtbot.waitUntil(lambda: window._store is not None)
     panel = window._model_view
@@ -104,7 +106,7 @@ def test_shared_workbench(
     record = results.selected_record
     revision = panel.revision_id
     assert revision and record.input_snapshot["revision_id"] == revision
-    assert ProjectStore.open(project).manifest.current_run_id == record.run_id
+    assert ProjectFile.read(project)[0].manifest.current_run_id == record.run_id
     window._layout_buttons["pub"].click()
     assert window._vm.pane == "run" and results.selected_record is record
     capture("result")
@@ -174,7 +176,7 @@ def test_shared_workbench(
     assert panel.to_request()[0] is None
     assert not panel._draft_plot.isVisible()
     assert results.selected_record is record
-    assert ProjectStore.open(project).manifest.current_run_id == record.run_id
+    assert ProjectFile.read(project)[0].manifest.current_run_id == record.run_id
     capture("invalid")
     window._theme_button.click()
     assert window._vm.theme == "dark" and settings.value("mode") == "pro"

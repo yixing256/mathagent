@@ -9,6 +9,9 @@ from __future__ import annotations
 from typing import Final
 
 APP_TITLE: Final[str] = "MathAgent 数字建模工作台"
+UNDO_CONFLICT: Final[str] = "这些参数已再次修改，已保留当前值。可在运行记录中查看原参数。"
+INVALID_DRAFT: Final[str] = "当前参数不完整，请先更正，或选择不保存以放弃修改。"
+SAVE_PROJECT_HINT: Final[str] = "保存工程和草稿修改？选择不保存仍会保留正式运行及当时的输入。"
 APP_SUBTITLE: Final[str] = "模型编辑 · 本地求解 · 结果诊断"
 WINDOW_TITLE: Final[str] = "MathAgent 数字建模工作台"
 
@@ -174,3 +177,27 @@ REPLAY_TIME: Final[str] = "t = {time:.4g} s"
 MODEL_REPLACE_TITLE = "替换当前草稿"
 MODEL_REPLACE_MESSAGE = "新模型生成后将替换表格中尚未求解的修改。继续建模？"
 PROVIDER_HINT = "请求路径 {path}  ·  密钥由 Windows 凭据管理器保存"
+ASSISTANT_INTRO = "先说目标，参数可以稍后补。选一个本机示例，或直接输入一句话。"
+ASSISTANT_HINT = "本机技能可离线运行，其他问题将发给所选模型。"
+CONTROL_FORM_HINT = "留空用灰色示例值。可带单位，如 1 ms。仅用于仿真，未经实机验证。"
+SAMPLE_HINT = (
+    "从 Excel 复制两列 x、y，或逐行填写，用逗号、空格或制表符分隔。最多 10000 行，仅在本机处理。"
+)
+CONTROL_RESULT_HINT = "可直接回复新目标，或输入 Kp、Ki、Kd。"
+CONTROL_ASSUMPTION = "未指定参数采用示例值，仅用于仿真。"
+CONTROL_PROGRESS = "已生成模型，正在本机求解。"
+REMOTE_PROGRESS = "已建好模型，正在本机求解。可在「搭建」中调整参数。"
+CHAT_KEYS = "Enter 发送    Shift+Enter 换行"
+REVIEW_WELCOME = "可以问我参数含义、约束条件或运行结果"
+REVIEW_TUNE = {
+    "linear": "分析系数和约束，调整请选「模型修改」",
+    "integer": "分析整数约束，调整请选「模型修改」",
+    "nonlinear": "可调初值，改边界请选「模型修改」",
+    "fit": "可调初值，改公式请选「模型修改」",
+    "dynamic": "PID 模式可试调增益，保留对象和限幅",
+}
+REVIEW_EDIT = "仅本轮可改边界、约束和目标，试算后确认"
+REVIEW_EDIT_FIT = "仅本轮可改初值、边界和公式，保留样本"
+REVIEW_EDIT_PID = "仅限 PID 增益，修改对象请用建模助手"
+REVIEW_AUTO = "保持原始条件，寻找更优方案"
+REVIEW_MODE = "本轮权限。模型修改仅限本次，发送后恢复普通调参。"

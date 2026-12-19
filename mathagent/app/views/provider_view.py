@@ -21,10 +21,14 @@ from PySide6.QtWidgets import (
     QPushButton,
     QVBoxLayout,
     QWidget,
+    QWidgetAction,
 )
 
 from mathagent.app.i18n import zh_CN as T
 from mathagent.app.services_bridge import WorkbenchJobs
+from mathagent.app.views.navigation import Chevron
+from mathagent.app.views.orbit import SkyBand
+from mathagent.app.views.widgets import set_property
 from mathagent.services.providers import (
     LEGACY,
     PRESETS,
@@ -50,12 +54,14 @@ def saved_connection(settings: QSettings, name: str = "") -> Connection:
             return Connection("deepseek")
     elif name not in LEGACY and name.removesuffix("-anthropic") not in PRESETS:
         return Connection("deepseek")
+    checks = settings.value(prefix + "toolChecks", [])
     return Connection(
         name,
         str(settings.value(prefix + "address", "")),
         str(settings.value(prefix + "model", "")),
         title,
         protocol,
+        tuple(x for x in checks if isinstance(x, str)) if isinstance(checks, list) else (),
     )
 
 
@@ -93,14 +99,40 @@ class ModelPicker(QMenu):
     def __init__(self, settings: QSettings, parent: QWidget) -> None:
         super().__init__(parent)
         self.settings = settings
+        self.setObjectName("modelSelection")
+        self.setAccessibleName("选择 AI 模型")
+        self.setToolTipsVisible(True)
         self.aboutToShow.connect(self.populate)
 
     def populate(self) -> None:
         self.clear()
         current = saved_connection(self.settings)
+        header = QWidgetAction(self)
+        panel = QWidget()
+        panel.setMinimumWidth(298)
+        row = QHBoxLayout(panel)
+        row.setContentsMargins(12, 0, 6, 0)
+        title = QLabel("选择 AI 模型")
+        title.setObjectName("inspectorSection")
+        row.addWidget(title)
+        band = SkyBand()
+        band.setFixedHeight(38)
+        row.addWidget(band, 1)
+        header.setDefaultWidget(panel)
+        header.setEnabled(False)
+        self.addAction(header)
+        metrics = self.fontMetrics()
         for entry in connections(self.settings):
-            for model in model_names(self.settings, entry):
-                action = self.addAction(model + "     ·     " + entry.label)
+            models = model_names(self.settings, entry)
+            if not models:
+                continue
+            self.addSeparator()
+            for model in models:
+                name = metrics.elidedText(model, Qt.TextElideMode.ElideMiddle, 185)
+                provider = metrics.elidedText(entry.label, Qt.TextElideMode.ElideRight, 95)
+                action = self.addAction(f"{name}\t{provider}".replace("&", "&&"))
+                if name != model or provider != entry.label:
+                    action.setToolTip(f"{model}    ·    {entry.label}")
                 action.setCheckable(True)
                 action.setChecked(
                     current.name == entry.name
@@ -134,8 +166,20 @@ class ProviderPanel(QFrame):
         outer.setContentsMargins(26, 20, 26, 20)
         heading = QLabel("模型与供应商")
         heading.setObjectName("startHeading")
-        outer.addWidget(heading)
-        outer.addSpacing(16)
+        top = QHBoxLayout()
+        self.cancel = Chevron()
+        self.cancel.setAccessibleName("返回上一页")
+        self.cancel.setToolTip("返回上一页    Alt+Left")
+        top.addWidget(self.cancel)
+        top.addWidget(heading)
+        top.addStretch()
+        outer.addLayout(top)
+        self.filter = QLineEdit()
+        self.filter.setPlaceholderText("查找供应商")
+        self.filter.setAccessibleName("查找供应商")
+        self.filter.setClearButtonEnabled(True)
+        self.filter.textChanged.connect(self._filter)
+        outer.addSpacing(10)
         row = QHBoxLayout()
         outer.addLayout(row, 1)
         row.setSpacing(32)
@@ -149,6 +193,11 @@ class ProviderPanel(QFrame):
         self.listing = QListWidget()
         self.listing.setFixedWidth(202)
         self.listing.setAccessibleName("选择供应商")
+        sidebar.addWidget(self.filter)
+        self.no_match = QLabel("未找到匹配的供应商")
+        self.no_match.setObjectName("sheetHint")
+        self.no_match.hide()
+        sidebar.addWidget(self.no_match)
         sidebar.addWidget(self.listing)
         layout = QVBoxLayout()
         layout.setSpacing(14)
@@ -209,28 +258,63 @@ class ProviderPanel(QFrame):
         layout.addWidget(self.hint)
         self.feedback = QLabel()
         self.feedback.setWordWrap(True)
+        self.feedback.setObjectName("sheetMeta")
         self.feedback.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.feedback)
         actions = QHBoxLayout()
         self.test = QPushButton("测试连接")
         self.test.setToolTip("向当前地址发送一次简短请求，检查模型是否可用")
+        self.probe = QPushButton("检测工具调用")
+        self.probe.setToolTip(
+            "向所选模型发送两次简短测试，不含工程数据。通过后保存以启用分析工具。"
+        )
+        self.stop = QPushButton("停止检测")
+        self.stop.hide()
         self.save = QPushButton("保存并启用")
         self.save.setObjectName("focalAction")
-        self.cancel = QPushButton("返回")
         self.cancel.clicked.connect(self.dismissed.emit)
         self.test.clicked.connect(lambda: self._submit(True))
+        self.probe.clicked.connect(lambda: self._submit(True, check_tools=True))
+        self.stop.clicked.connect(self._cancel_test)
         self.save.clicked.connect(lambda: self._submit(False))
         actions.addWidget(self.test)
+        actions.addWidget(self.probe)
+        actions.addWidget(self.stop)
         actions.addStretch()
-        actions.addWidget(self.cancel)
         actions.addWidget(self.save)
         layout.addLayout(actions)
         layout.addStretch()
         self.listing.currentRowChanged.connect(self._select)
+        self.model.currentTextChanged.connect(self._check_status)
+        self.address.textChanged.connect(self._check_status)
         self._requested: Connection | None = None
+
+    def _check_status(self) -> None:
+        selected = replace(
+            self.connection,
+            address=self.address.text().strip().rstrip("/"),
+            model=self.model.currentText().strip(),
+        )
+        passed = selected.tool_check_id in selected.tool_checks
+        self.probe.setText("工具已验证 · 重测" if passed else "检测工具调用")
+
+    def _cancel_test(self) -> None:
+        if self.jobs.cancel():
+            self.feedback.setText("已停止检测")
+
+    def _filter(self, text: str) -> None:
+        needle = text.strip().casefold()
+        found = False
+        for row in range(self.listing.count()):
+            item = self.listing.item(row)
+            item.setHidden(needle not in item.toolTip().casefold())
+            found |= not item.isHidden()
+        self.no_match.setVisible(bool(needle) and not found)
 
     def refresh(self, requested: Connection | None = None) -> None:
         self.leave()
+        self.filter.clear()
+        self.feedback.setText("正在读取供应商列表…")
         self._requested = requested
         self.active = saved_connection(self.settings)
         self.listing.clear()
@@ -252,6 +336,7 @@ class ProviderPanel(QFrame):
             item.setToolTip(entry.label + " · " + PROTOCOLS[entry.protocol])
             self.listing.addItem(item)
         self.listing.setCurrentRow(current)
+        self._filter(self.filter.text())
 
     def _new(self) -> None:
         self.listing.setCurrentRow(-1)
@@ -268,6 +353,7 @@ class ProviderPanel(QFrame):
             return
         if self.connection.custom_protocol:
             self.connection = replace(self.connection, custom_protocol=protocol)
+            self._check_status()
             self._configured_address = ""
             self._key_hint()
             self._hint()
@@ -278,6 +364,7 @@ class ProviderPanel(QFrame):
 
     def _edit(self, connection: Connection) -> None:
         self.jobs.cancel()
+        set_property(self.feedback, "state", "")
         self.connection = connection
         self._environment_key = False
         self._configured_address = ""
@@ -346,6 +433,7 @@ class ProviderPanel(QFrame):
     def _busy(self, busy: bool) -> None:
         for field in (
             self.test,
+            self.probe,
             self.save,
             self.model,
             self.address,
@@ -359,12 +447,14 @@ class ProviderPanel(QFrame):
         for action in self.choices.values():
             action.setEnabled(not busy and self.connection.name not in LEGACY)
         if not busy:
+            self.stop.hide()
             self.key.setEnabled(not self._environment_key)
 
     def _error(self, message: str) -> None:
+        set_property(self.feedback, "state", "bad")
         self.feedback.setText(message)
 
-    def _submit(self, test: bool) -> None:
+    def _submit(self, test: bool, *, check_tools: bool = False) -> None:
         title = self.name.text().strip()
         if self.connection.custom_protocol and not title:
             self._error("请填写供应商名称")
@@ -383,13 +473,27 @@ class ProviderPanel(QFrame):
             model=self.model.currentText().strip(),
         )
         secret = self.key.text().strip()
-        self.feedback.setText("正在测试连接…" if test else "正在保存…")
+        set_property(self.feedback, "state", "")
+        if check_tools:
+            self.feedback.setText("正在检测工具调用和结果回传，不发送工程数据…")
+        else:
+            self.feedback.setText("正在测试连接…" if test else "正在保存…")
+
+        def tested(result: Connection) -> None:
+            if check_tools:
+                self.connection = result
+                self._check_status()
+                self.feedback.setText("工具调用和结果回传均已验证，保存并启用后生效。")
+            else:
+                self.feedback.setText("连接成功 · 已收到模型回复")
+
         self.jobs.start(
-            lambda stop: configure_provider(connection, secret, test, stop),
-            (lambda _: self.feedback.setText("连接成功 · 已收到模型回复"))
-            if test
-            else self.activate,
+            lambda stop: configure_provider(
+                connection, secret, test, stop, check_tools=check_tools
+            ),
+            tested if test else self.activate,
         )
+        self.stop.setVisible(test)
 
     def activate(self, connection: Connection) -> None:
         self.key.clear()
@@ -403,6 +507,7 @@ class ProviderPanel(QFrame):
         self.settings.setValue(prefix + "models", recent[:30])
         self.settings.setValue(prefix + "model", connection.model)
         self.settings.setValue(prefix + "address", connection.address)
+        self.settings.setValue(prefix + "toolChecks", list(connection.tool_checks))
         self.settings.setValue("providers/active", connection.name)
         self.settings.sync()
         if self.settings.status() != QSettings.Status.NoError:

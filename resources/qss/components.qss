@@ -117,10 +117,13 @@ QSplitter::handle { background: @line@; }
 QStackedWidget#paneStack { background: transparent; border: none; }
 
 /* Shared workspace */
-#workspaceShell QWidget { color: @ws_ink@; font-family: @font_family@; font-size: 13px; }
+#workspaceShell QWidget { color: @ws_ink@; font-family: @font_family@; font-size: @ws_body@; }
 #workspaceShell #bodySurface, #workspaceShell QScrollArea, #workspaceShell QScrollArea > QWidget > QWidget { background: @ws_canvas@; }
 #workspaceShell QMenuBar, #workspaceShell QMenu { background: @ws_paper@; color: @ws_ink@; }
 #workspaceShell QMenuBar::item:selected, #workspaceShell QMenu::item:selected { background: @ws_active@; }
+#workspaceShell QToolButton#historyChevron { color: @ws_muted@; background: transparent; border: none; padding: 0; }
+#workspaceShell QToolButton#historyChevron:hover:enabled, #workspaceShell QToolButton#historyChevron:focus { color: @ws_ink@; }
+#workspaceShell QToolButton#historyChevron:pressed { color: @ws_accent@; }
 #workspaceShell #projectRail { background: @ws_rail@; border-right: 1px solid @ws_line@; }
 #workspaceShell #railBrand { font-family: "Segoe UI"; font-size: 16px; font-weight: 600; color: @ws_ink@; }
 #workspaceShell #railTitle, #workspaceShell #sheetHint, #workspaceShell #inspectorKey, #workspaceShell #hint { font-size: @fs_small@; color: @ws_muted@; }
@@ -135,7 +138,7 @@ QStackedWidget#paneStack { background: transparent; border: none; }
 #workspaceShell #sheetHeading, #workspaceShell #panelHeading, #workspaceShell #cardTitle { font-size: @fs_title@; font-weight: 600; }
 #workspaceShell #inspectorSection { color: @ws_accent@; font-weight: 600; }
 #workspaceShell #sheetMeta, #workspaceShell #inspectorValue { color: @ws_muted@; font-size: @fs_small@; }
-#workspaceShell #sectionTitle { color: @ws_accent@; font-size: 13px; }
+#workspaceShell #sectionTitle { color: @ws_accent@; font-size: @ws_body@; }
 #workspaceShell QPlainTextEdit, #workspaceShell QLineEdit, #workspaceShell QComboBox { color: @ws_ink@; background: @ws_paper@; border-color: @ws_line@; border-radius: 5px; }
 #workspaceShell QPlainTextEdit:focus, #workspaceShell QLineEdit:focus, #workspaceShell QComboBox:focus, #workspaceShell QPushButton:focus, #workspaceShell #modeChoice:focus, #workspaceShell #railNav:focus { border: 1px solid @ws_accent@; }
 #workspaceShell QPushButton { border: 1px solid @ws_line@; border-radius: 5px; background: @ws_paper@; padding: 7px 12px; }
@@ -161,7 +164,7 @@ QStackedWidget#paneStack { background: transparent; border: none; }
 #workspaceShell #scopeButton { border: 1px solid transparent; background: transparent; color: @ws_muted@; padding: 5px; font-size: @fs_small@; }
 #workspaceShell #scopeButton:hover, #workspaceShell #scopeButton:focus { color: @ws_accent@; border-color: @ws_line@; }
 #workspaceShell #formulaLine { font-family: @font_mono@; font-size: 19px; color: @ws_accent@; }
-#workspaceShell #cardAccent { background: @ws_line@; }
+#workspaceShell #cardAccent { background: transparent; }
 #workspaceShell #kpiCard { border: none; background: @ws_canvas@; border-radius: 4px; }
 #workspaceShell #statusPill { color: @ws_muted@; border: none; background: transparent; }
 #workspaceShell #kpiValue { font-family: @font_mono@; font-size: 17px; }
@@ -172,32 +175,30 @@ QStackedWidget#paneStack { background: transparent; border: none; }
 #workspaceShell #experimentBench { border-top: 1px solid @ws_line@; }
 #workspaceShell #experimentTitle { font-size: 18px; font-weight: 600; color: @ws_ink@; }
 #workspaceShell #powerReadout { font-size: 15px; color: @ws_accent@; font-weight: 600; }
-#workspaceShell #sentenceInput { border-radius: 13px; padding: 10px 13px; background: @ws_paper@; }
-#workspaceShell #focalAction { border-radius: 14px; padding: 7px 17px; }
-#workspaceShell #modeStrip { border-radius: 16px; background: @ws_canvas@; }
-#workspaceShell #modeChoice, #workspaceShell #modeChoice:checked { border-radius: 13px; padding: 5px 14px; }
+#workspaceShell #sentenceInput { border-radius: @ws_radius@; padding: 10px 13px; background: @ws_paper@; }
+#workspaceShell #modeStrip { border-radius: @ws_radius@; background: @ws_canvas@; }
+#workspaceShell #modeChoice, #workspaceShell #modeChoice:checked { border-radius: @ws_radius@; padding: 5px 14px; }
 #workspaceShell #quietAction { border-radius: 8px; }
-#workspaceShell #railNav, #workspaceShell #railUtility { border-radius: 10px; }
+#workspaceShell #railNav, #workspaceShell #railUtility { border-radius: @ws_radius@; }
 #workspaceShell #modelInspector { border: none; border-left: 1px solid @ws_line@; border-radius: 0; }
 #workspaceShell #inspectorReading { color: @ws_accent@; font-size: 18px; font-weight: 600; }
 #workspaceShell #sheetTable { alternate-background-color: @ws_canvas@; border: none; }
 #workspaceShell #sheetTable::item { padding: 4px 6px; border-bottom: 1px solid @ws_line@; }
 #workspaceShell #sheetTable::item:selected { border-bottom: 2px solid @ws_accent@; }
-#workspaceShell #selectedView { border: 1px solid @ws_line@; border-radius: 13px; background: @ws_paper@; }
+#workspaceShell #selectedView { border: 1px solid @ws_line@; border-radius: @ws_radius@; background: @ws_paper@; }
 #workspaceShell #modeChoice:checked { background: transparent; border-color: transparent; }
 #workspaceShell #modeChoice:focus { border-color: @ws_accent@; }
 #workspaceShell #railNav { padding: 6px 10px; border-radius: 7px; text-align: center; }
 #workspaceShell #railUtility { padding: 6px; border-radius: 7px; color: @ws_ink@; background: transparent; border-color: transparent; }
 #workspaceShell #railNav:checked { color: @ws_accent@; }
 #workspaceShell #modelIntent { padding: 8px 12px; border-radius: 9px; selection-background-color: @ws_active@; }
-#workspaceShell #experimentEntry { background: @ws_paper@; border: 1px solid @ws_line@; border-radius: 14px; }
-#workspaceShell #entryExperiment { background: @ws_canvas@; border-radius: 12px; }
+#workspaceShell #experimentEntry { background: @ws_paper@; border: 1px solid @ws_line@; border-radius: @ws_radius@; }
+#workspaceShell #entryExperiment { background: @ws_canvas@; border-radius: @ws_radius@; }
 #workspaceShell #entryAction { text-align: left; padding: 9px 14px; border-radius: 8px; color: @ws_accent@; }
 #workspaceShell #plantEquation { font-family: @font_mono@; font-size: 21px; color: @ws_ink@; padding: 7px 0; }
 #workspaceShell #modelCode, #workspaceShell #modelGain { font-family: @font_mono@; color: @ws_muted@; font-size: 12px; }
 #workspaceShell #modelCode { background: @ws_canvas@; border: none; padding: 6px; border-radius: 7px; }
 #workspaceShell #parameterScroll, #workspaceShell #parameterScroll > QWidget > QWidget { background: transparent; }
-#workspaceShell #focalAction { border-radius: 9px; }
 #workspaceShell QLineEdit { padding: 6px 8px; selection-background-color: @ws_active@; }
 #workspaceShell QComboBox { padding: 6px 8px; min-height: 16px; }
 #workspaceShell QComboBox QAbstractItemView { background: @ws_paper@; color: @ws_ink@; selection-background-color: @ws_active@; }
@@ -208,19 +209,19 @@ QStackedWidget#paneStack { background: transparent; border: none; }
 /* Professional model editor */
 #workspaceShell #workspaceHeader, #workspaceShell QMenuBar, #workspaceShell #workspaceStatus { background: @ws_rail@; }
 #workspaceShell #studio, #workspaceShell #blankSheet { background: @ws_canvas@; }
-#workspaceShell #editorPanel, #workspaceShell #assistantPane { background: @ws_paper@; border: none; border-radius: 16px; }
+#workspaceShell #editorPanel, #workspaceShell #assistantPane { background: @ws_paper@; border: none; border-radius: @ws_radius@; }
 #workspaceShell #scriptText, #workspaceShell #scriptText:focus { background: @ws_canvas@; border: none; font-family: @font_mono@; font-size: 15px; selection-background-color: @ws_active@; selection-color: @ws_ink@; }
 #workspaceShell #commandLine { background: @ws_canvas@; font-family: @font_mono@; font-size: @fs_base@; padding: 6px 9px; }
 #workspaceShell #fieldTitle { font-weight: 600; font-size: @fs_base@; }
-#workspaceShell #newModel { border: 1px solid transparent; background: transparent; border-radius: 12px; padding: 0; }
+#workspaceShell #newModel { border: 1px solid transparent; background: transparent; border-radius: @ws_radius@; padding: 0; }
 #workspaceShell #newModel:hover, #workspaceShell #newModel:focus { background: @ws_active@; }
 #workspaceShell #studioAction { background: transparent; border-color: transparent; padding: 6px 10px; }
 #workspaceShell #studioAction:hover, #workspaceShell #studioAction:focus { background: @ws_active@; border-color: @ws_line@; }
 #workspaceShell #studioMessage { color: @ws_muted@; }
 #workspaceShell #studioMessage[state="bad"] { color: @bad@; }
-#workspaceShell #providerPanel, #workspaceShell QMessageBox { background: @ws_paper@; border-radius: 16px; }
-#workspaceShell #providerPanel #addProvider { color: @ws_accent@; background: @ws_active@; border: none; padding: 11px; border-radius: 14px; }
-#workspaceShell #providerPanel #protocolChoice { border-radius: 12px; background: @ws_canvas@; border: 1px solid transparent; padding: 7px; }
+#workspaceShell #providerPanel, #workspaceShell QMessageBox { background: @ws_paper@; border-radius: @ws_radius@; }
+#workspaceShell #providerPanel #addProvider { color: @ws_accent@; background: @ws_active@; border: none; padding: 11px; border-radius: @ws_radius@; }
+#workspaceShell #providerPanel #protocolChoice { border-radius: @ws_radius@; background: @ws_canvas@; border: 1px solid transparent; padding: 7px; }
 #workspaceShell #providerPanel #protocolChoice:checked, #workspaceShell #providerPanel #addProvider:hover { background: @ws_active@; color: @ws_accent@; border-color: @ws_accent@; }
 #workspaceShell #providerPanel #protocolChoice:focus, #workspaceShell #providerPanel #addProvider:focus { border-color: @ws_accent@; }
 #workspaceShell #providerPanel QLineEdit, #workspaceShell #providerPanel QComboBox { background: @ws_canvas@; padding: 9px 12px; border-radius: 9px; }
@@ -235,39 +236,194 @@ QStackedWidget#paneStack { background: transparent; border: none; }
 #workspaceShell QSplitter::handle:hover { background: @ws_accent@; }
 #workspaceShell QPushButton::menu-indicator { subcontrol-origin: padding; subcontrol-position: center right; width: 10px; height: 8px; right: 6px; }
 #workspaceShell QPushButton:has-menu { padding-right: 22px; }
-#workspaceShell #workspaceTool { background: transparent; color: @ws_rail_fg@; border: 1px solid transparent; border-radius: 14px; font-size: @fs_small@; padding: 0; }
-#workspaceShell #workspaceTool:hover { background: @ws_paper@; }
+#workspaceShell #workspaceTool { background: transparent; color: @ws_rail_fg@; border: 1px solid transparent; border-radius: @ws_radius@; font-size: @fs_small@; padding: 0; }
+#workspaceShell #workspaceTool:hover { background: @ws_active@; color: @ws_accent@; }
 #workspaceShell #workspaceTool:checked, #workspaceShell #assistantToggle:checked, #workspaceShell #sheetMode:checked { color: @ws_accent@; background: @ws_active@; border-color: transparent; }
 #workspaceShell #workspaceTool:focus, #workspaceShell #newModel:focus, #workspaceShell #fileMenu:focus { border-color: @ws_accent@; }
-#workspaceShell #modelPicker { background: @ws_paper@; border: 1px solid @ws_line@; padding: 6px 24px 6px 14px; border-radius: 15px; }
+#workspaceShell #modelPicker { background: @ws_paper@; border: 1px solid @ws_line@; padding: 6px 24px 6px 14px; border-radius: @ws_radius@; }
 #workspaceShell #modelPicker:hover { border-color: @ws_accent@; }
-#workspaceShell #assistantToggle, #workspaceShell #sheetMode, #workspaceShell #studioAction, #workspaceShell #fileMenu, #workspaceShell #taskAction, #workspaceShell #sectionToggle, #workspaceShell #providerButton { background: transparent; border: 1px solid transparent; border-radius: 12px; padding: 6px 10px; }
+#workspaceShell #assistantToggle, #workspaceShell #sheetMode, #workspaceShell #studioAction, #workspaceShell #fileMenu, #workspaceShell #taskAction, #workspaceShell #sectionToggle, #workspaceShell #providerButton { background: transparent; border: 1px solid transparent; border-radius: @ws_radius@; padding: 6px 10px; }
 #workspaceShell #fileMenu, #workspaceShell #taskAction:has-menu { padding-right: 22px; }
 #workspaceShell #assistantToggle:hover, #workspaceShell #sheetMode:hover, #workspaceShell #studioAction:hover, #workspaceShell #fileMenu:hover, #workspaceShell #taskAction:hover, #workspaceShell #sectionToggle:hover, #workspaceShell #providerButton:hover { background: @ws_active@; color: @ws_accent@; }
 #workspaceShell #studio #studioAction:disabled, #workspaceShell #studio #fileMenu:disabled { border-color: transparent; color: @ws_muted@; background: transparent; }
-#workspaceShell #focalAction, #workspaceShell #studio #focalAction { border-radius: 16px; padding: 7px 16px; }
-#workspaceShell #focalAction:hover { background: @ws_trace@; border-color: @ws_trace@; }
+#workspaceShell #focalAction, #workspaceShell #studio #focalAction { border-radius: @ws_radius@; padding: 7px 16px; }
+#workspaceShell #focalAction:hover { background: @ws_accent@; border-color: @ws_ink@; }
 #workspaceShell #studio #focalAction:disabled { background: @ws_paper@; color: @ws_muted@; border: 1px solid @ws_line@; }
-#workspaceShell #startHeading { font-size: 24px; font-weight: 600; padding-left: 10px; }
+#workspaceShell #startHeading { font-size: @ws_heading@; font-weight: 600; padding-left: @ws_pad@; }
 #workspaceShell #studio #blankSheet, #workspaceShell #studio #editorPanel[empty="yes"] { background: @ws_canvas@; border: none; }
 #workspaceShell QScrollBar::add-page, #workspaceShell QScrollBar::sub-page { background: transparent; }
 #workspaceShell #consoleBar { background: transparent; }
 #workspaceShell #chatHeading { font-size: 18px; font-weight: 600; }
-#workspaceShell #chatComposer { background: @ws_canvas@; border: 1px solid @ws_line@; border-radius: 17px; }
+#workspaceShell #chatComposer { background: @ws_canvas@; border: 1px solid @ws_line@; border-radius: @ws_radius@; }
 #workspaceShell #conversation, #workspaceShell #assistantPrompt, #workspaceShell #assistantPrompt:focus { background: transparent; border: none; padding: 3px; font-size: @fs_base@; selection-background-color: @ws_active@; }
 #workspaceShell #taskAction, #workspaceShell #providerButton { color: @ws_accent@; }
 #workspaceShell #providerButton { text-align: left; padding: 5px; }
-#workspaceShell #taskRail { background: @ws_rail@; border-radius: 12px; }
+#workspaceShell #taskRail { background: @ws_rail@; border-radius: @ws_radius@; }
 #workspaceShell #taskLibrary { border: none; padding: 0; background: transparent; }
-#workspaceShell #taskLibrary::item { padding: 9px 4px; border-radius: 10px; }
+#workspaceShell #taskLibrary::item { padding: 9px 4px; border-radius: @ws_radius@; }
 #workspaceShell #taskLibrary::item:selected, #workspaceShell #taskLibrary::item:hover { color: @ws_accent@; background: @ws_active@; }
 #workspaceShell #taskArea, #workspaceShell #taskArea #taskSheet { background: @ws_paper@; }
 #workspaceShell #sectionToggle { color: @ws_muted@; padding: 5px 4px; font-weight: 600; font-size: @fs_base@; }
 #workspaceShell #sectionToggle:checked { color: @ws_ink@; }
 #workspaceShell #taskSheet QLineEdit, #workspaceShell #taskSheet QComboBox { background: @ws_canvas@; border: 1px solid @ws_line@; border-radius: 7px; padding: 6px 9px; }
 #workspaceShell #taskSheet QLineEdit:focus, #workspaceShell #taskSheet QComboBox:focus { border-color: @ws_accent@; }
-#workspaceShell #builderTable { color: @ws_ink@; background: @ws_canvas@; alternate-background-color: @ws_rail@; border: 1px solid @ws_line@; border-radius: 10px; gridline-color: @ws_line@; }
+#workspaceShell #builderTable { color: @ws_ink@; background: @ws_canvas@; alternate-background-color: @ws_rail@; border: 1px solid @ws_line@; border-radius: @ws_radius@; gridline-color: @ws_line@; }
 #workspaceShell #builderTable::item { padding: 3px 6px; }
 #workspaceShell #builderTable::item:selected { background: @ws_active@; color: @ws_accent@; }
 #workspaceShell #builderTable QComboBox { border: none; padding: 3px 5px; }
 #workspaceShell #formulaPreview { color: @ws_accent@; font-family: @font_mono@; font-size: 16px; }
+
+/* Native workbench surfaces, data and keyboard focus */
+#workspaceShell #workspaceHeader { border-bottom: 1px solid @ws_line@; }
+#workspaceShell #workspaceStatus QLabel { padding: 2px 8px; }
+#workspaceShell #workspaceStatus { color: @ws_muted@; }
+#workspaceShell #workspaceTool:checked { border: 1px solid @ws_line@; }
+#workspaceShell #workspaceTool:focus, #workspaceShell #workspaceTool:checked:focus,
+#workspaceShell #taskAction:focus, #workspaceShell #assistantToggle:focus,
+#workspaceShell #sheetMode:focus, #workspaceShell #entryAction:focus,
+#workspaceShell #studio #focalAction:focus { border-color: @ws_accent@; }
+#workspaceShell #studio #focalAction:hover, #workspaceShell #focalAction:focus { border-color: @ws_ink@; }
+#workspaceShell #workspaceTool:pressed, #workspaceShell #focalAction:pressed,
+#workspaceShell #studio #focalAction:pressed { background: @ws_active@; color: @ws_ink@; }
+#workspaceShell #assistantPane, #workspaceShell #editorPanel, #workspaceShell #providerPanel {
+    border: 1px solid @ws_line@;
+}
+#workspaceShell #chatHeading, #workspaceShell #cardTitle { font-size: @fs_title@; }
+#workspaceShell #chatComposer, #workspaceShell #messageComposer,
+#workspaceShell #importText, #workspaceShell #resultAnswer {
+    background: @ws_canvas@; border: 1px solid @ws_line@; border-radius: @ws_radius@;
+    selection-background-color: @ws_active@; selection-color: @ws_ink@;
+}
+#workspaceShell #importText { font-family: @font_mono@; font-size: @fs_base@; }
+#workspaceShell #messageComposer, #workspaceShell #resultAnswer { font-size: @fs_base@; padding: 10px; }
+#workspaceShell #messageComposer:focus, #workspaceShell #importText:focus,
+#workspaceShell #resultAnswer:focus, #workspaceShell #providerPanel QLineEdit:focus,
+#workspaceShell #providerPanel QComboBox:focus { border-color: @ws_accent@; }
+#workspaceShell #dataGrid {
+    background: @ws_canvas@; alternate-background-color: @ws_rail@; color: @ws_ink@;
+    gridline-color: @ws_line@; border: 1px solid @ws_line@; border-radius: @ws_radius@;
+    selection-color: @ws_ink@; selection-background-color: @ws_active@;
+}
+#workspaceShell #dataGrid::item { padding: 2px 6px; }
+#workspaceShell #dataGrid QHeaderView::section { background: @ws_rail@; }
+#workspaceShell #kpiLabel { color: @ws_muted@; font-size: @fs_small@; }
+#workspaceShell #kpiValue { color: @ws_accent@; font-size: @ws_heading@; }
+#workspaceShell #statusPill[state="bad"], #workspaceShell #sheetMeta[state="bad"] { color: @bad@; }
+#workspaceShell #statusPill[state="ok"] { color: @ws_accent@; }
+#workspaceShell #statusPill[state="warn"] { color: @ws_limit@; }
+#workspaceShell #entryAction { background: @ws_canvas@; }
+#workspaceShell #entryAction:hover { background: @ws_active@; }
+#workspaceShell #shortcutKey { font-family: @font_mono@; color: @ws_accent@; }
+#workspaceShell #examplePane { background: @ws_canvas@; border-radius: @ws_radius@; }
+#workspaceShell #newModel:hover, #workspaceShell #newModel:focus { border-color: @ws_line@; }
+#workspaceShell #projectRail { border-right: 1px solid @ws_line@; }
+#workspaceShell QToolTip { color: @ws_ink@; background: @ws_paper@; border: 1px solid @ws_line@; }
+#workspaceShell #mathContours { color: @ws_trace@; }
+#workspaceShell #skyBand { color: @ws_accent@; }
+#workspaceShell #summaryReference {
+    background: @ws_rail@; color: @ws_muted@; padding: 7px 10px; border: none;
+    border-left: 2px solid @ws_trace@;
+}
+#workspaceShell #projectRail {
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 @ws_paper@, stop:0.48 @ws_rail@, stop:1 @ws_canvas@);
+}
+#workspaceShell #workspaceTool:checked {
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 @ws_active@, stop:1 @ws_rail_sel@);
+    border-left: 2px solid @ws_accent@;
+}
+#workspaceShell #card, #workspaceShell #assistantPane, #workspaceShell #providerPanel,
+#workspaceShell #modelInspector, #workspaceShell #workspacePaper {
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 @ws_paper@, stop:0.52 @ws_paper@, stop:1 @ws_rail@);
+}
+#workspaceShell #cardAccent {
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 transparent, stop:0.08 @ws_trace@, stop:0.20 @ws_accent@, stop:0.54 transparent);
+}
+#workspaceShell #kpiCard {
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:0.5, stop:0 @ws_canvas@, stop:1 @ws_rail@);
+    border: 1px solid @ws_line@;
+}
+
+#workspaceShell QHeaderView, #workspaceShell QTableCornerButton::section {
+    background: @ws_canvas@; border: none;
+}
+#workspaceShell QTreeWidget {
+    background: @ws_canvas@; color: @ws_ink@; border: 1px solid @ws_line@;
+    border-radius: 8px; padding: 6px;
+}
+#workspaceShell QTreeWidget::item { padding: 6px; }
+#workspaceShell QTreeWidget::item:selected { color: @ws_accent@; background: @ws_active@; }
+
+#workspaceShell #reviewBall {
+    background: qradialgradient(cx:0.35,cy:0.29,radius:0.8,fx:0.35,fy:0.29,stop:0 @ws_trace@,stop:1 @ws_orbit@);
+    border: 1px solid @ws_accent@; color: @ws_canvas@; border-radius: 22px;
+    font-size: 23px; padding: 0px;
+}
+#workspaceShell #reviewBall:hover { background: @ws_accent@; }
+#workspaceShell #reviewGlass {
+    background: @ws_paper@; border: 1px solid @ws_trace@; border-radius: 14px;
+}
+#workspaceShell #reviewGlass QLabel, #workspaceShell #reviewTranscript {
+    background: transparent; color: @ws_ink@; border: 0px;
+}
+#workspaceShell #reviewGlass QPushButton { padding: 5px 9px; border-radius: 7px; }
+#workspaceShell #reviewGlass #reviewTitle { color: @ws_accent@; font-weight: 600; }
+#workspaceShell #reviewGlass #reviewContext, #workspaceShell #reviewGlass #reviewPrompt {
+    color: @ws_muted@; font-size: @fs_small@;
+}
+#workspaceShell #reviewGlass #reviewSignal {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 @ws_rail@, stop:0.65 @ws_canvas@, stop:1 @ws_active@);
+    border: 1px solid @ws_line@; border-radius: 9px;
+}
+#workspaceShell #reviewGlass #reviewProvider { color: @ws_accent@; font-weight: 600; }
+#workspaceShell #reviewGlass #reviewNotice {
+    border-left: 2px solid @ws_orbit_start@; padding: 2px 7px; color: @ws_muted@; font-size: @fs_small@;
+}
+#workspaceShell #reviewGlass #reviewInput {
+    background: @ws_canvas@; border: 1px solid @ws_line@; border-radius: 8px; padding: 8px;
+}
+#workspaceShell #reviewGlass #reviewInput:focus { border-color: @ws_accent@; }
+#workspaceShell #reviewGlass #reviewModel {
+    color: @ws_accent@; background: @ws_active@; padding: 6px 23px 6px 9px;
+}
+#workspaceShell #reviewGlass #reviewMode {
+    border-radius: 7px; padding: 6px 9px; background: @ws_rail@; combobox-popup: 0;
+}
+#workspaceShell #reviewGlass #reviewMode::down-arrow { image: none; }
+#workspaceShell #reviewChoices {
+    color: @ws_ink@; background: @ws_rail@; border: 1px solid @ws_trace@;
+    selection-background-color: @ws_active@; selection-color: @ws_accent@;
+}
+#workspaceShell QComboBox#reviewMode QFrame { background: @ws_rail@; border: none; }
+#workspaceShell #reviewGlass #reviewSend {
+    background: @ws_accent@; color: @ws_on_accent@; font-weight: 600; padding: 6px 12px;
+}
+#workspaceShell #reviewGlass #reviewSend:hover { background: @ws_trace@; }
+#workspaceShell QMenu#modelSelection {
+    background: @ws_rail@; border: 1px solid @ws_trace@; padding: 5px;
+}
+#workspaceShell QMenu#modelSelection::item {
+    background: transparent; color: @ws_ink@; border-radius: 5px;
+    padding: 9px 20px 9px 30px; border-left: 2px solid transparent;
+}
+#workspaceShell QMenu#modelSelection::item:checked {
+    background: @ws_active@; color: @ws_accent@; border-left-color: @ws_accent@;
+}
+#workspaceShell QMenu#modelSelection::item:selected {
+    background: @ws_line@; color: @ws_ink@; border-left-color: @ws_orbit_start@;
+}
+#workspaceShell QMenu#modelSelection::separator { background: @ws_line@; height: 1px; }
+#workspaceShell #chatArchive, #workspaceShell #editPreview, #workspaceShell #linearSetup { background: @ws_canvas@; }
+#workspaceShell #linearSetup QSpinBox { color: @ws_ink@; background: @ws_paper@; border: 1px solid @ws_line@; }
+#workspaceShell #linearSetup QSpinBox:focus { border-color: @ws_accent@; }
+#chatArchive #archiveText, #workspaceShell #chatArchive QListWidget {
+    background: @ws_rail@; color: @ws_ink@; border: 1px solid @ws_line@;
+    border-radius: @ws_radius@; selection-background-color: @ws_active@;
+}
+#workspaceShell #chatArchive QListWidget::item { padding: 12px 10px; border: 1px solid transparent; }
+#workspaceShell #chatArchive QListWidget::item:hover { background: @ws_paper@; }
+#workspaceShell #chatArchive QListWidget::item:selected {
+    background: @ws_active@; color: @ws_accent@; border-color: @ws_trace@;
+}
+#workspaceShell #chatArchive QListWidget:focus, #chatArchive #archiveText:focus {
+    border-color: @ws_accent@;
+}
